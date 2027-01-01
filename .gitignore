@@ -4,5 +4,23 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Environment & secrets
 .env*
 !.env.example
+
+# Firebase config & local state (keep firebase-applet-config.example.json tracked)
+firebase-applet-config.json
+firebase-applet-config.local.json
+.firebase/
+.firebaserc
+
+# Private keys & service account credentials
+serviceAccount*.json
+*-adminsdk-*.json
+*.pem
+*.key
+
+# Editor / platform artifacts
+.aistudio/
+tsconfig.tsbuildinfo
