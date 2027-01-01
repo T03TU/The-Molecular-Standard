@@ -127,14 +127,21 @@ export function GoalsView({
     setSaving(true);
     try {
       if (revisingGoal) {
-        await reviseAndReproposeGoal(household.id, revisingGoal, currentMember, members, {
-          title,
-          description,
-          targetValue: Number(targetValue),
-          unit,
-          targetDate,
-          rewardNote,
-        });
+        await reviseAndReproposeGoal(
+          household.id,
+          revisingGoal,
+          currentMember,
+          members,
+          {
+            title,
+            description,
+            targetValue: Number(targetValue),
+            unit,
+            targetDate,
+            rewardNote,
+          },
+          household.name
+        );
         notify(
           members.length <= 1
             ? 'Goal revised and activated.'
@@ -142,15 +149,21 @@ export function GoalsView({
           'sage'
         );
       } else {
-        await proposeGoal(household.id, currentMember, members, {
-          title,
-          description,
-          scope,
-          targetValue: Number(targetValue),
-          unit,
-          targetDate,
-          rewardNote,
-        });
+        await proposeGoal(
+          household.id,
+          currentMember,
+          members,
+          {
+            title,
+            description,
+            scope,
+            targetValue: Number(targetValue),
+            unit,
+            targetDate,
+            rewardNote,
+          },
+          household.name
+        );
         notify(
           members.length <= 1
             ? 'Goal created and active.'
@@ -172,7 +185,7 @@ export function GoalsView({
   async function handleApprove(goal: HouseholdGoal) {
     setBusyId(goal.id);
     try {
-      const next = await approveGoal(household.id, goal, currentMember);
+      const next = await approveGoal(household.id, goal, currentMember, household.name);
       notify(
         next === 'active'
           ? `All parties approved "${goal.title}" — it is now active!`
@@ -189,7 +202,13 @@ export function GoalsView({
   async function handleDecline(goal: HouseholdGoal) {
     setBusyId(goal.id);
     try {
-      await declineGoal(household.id, goal, currentMember, declineNotes[goal.id] || '');
+      await declineGoal(
+        household.id,
+        goal,
+        currentMember,
+        declineNotes[goal.id] || '',
+        household.name
+      );
       setDeclineNotes((prev) => ({ ...prev, [goal.id]: '' }));
       notify(`Requested changes on "${goal.title}".`, 'gold');
     } catch (err) {

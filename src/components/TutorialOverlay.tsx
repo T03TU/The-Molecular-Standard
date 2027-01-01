@@ -260,7 +260,7 @@ export function TutorialOverlay({
                 }`}
                 title={s.title}
               >
-                {idx + 1}. {s.title.split(':')[0].split('&')[0].trim()}
+                {idx + 1}. {s.shortLabel ?? s.title.split(':')[0].split('&')[0].trim()}
               </button>
             ))}
           </div>

@@ -1,9 +1,11 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export type MemberRole = 'admin' | 'member';
+export type PaydayFrequency = 'weekly' | 'fortnightly' | 'monthly';
 export type TaskLimit = 'day' | 'any';
 export type TxType =
   | 'deposit'
+  | 'adhoc'
   | 'earn'
   | 'cashout'
   | 'reward'
@@ -21,7 +23,8 @@ export type AppView =
   | 'ledger'
   | 'treasury'
   | 'settings'
-  | 'guide';
+  | 'guide'
+  | 'notifications';
 
 export type AvatarStyle = 'photo' | 'custom' | 'initials';
 export type GoalScope = 'personal' | 'shared';
@@ -70,6 +73,7 @@ export interface Household {
   feeCash: number; // 0..50 %
   feeXfer: number; // 0..50 %
   sweep: number; // 0..100 %
+  paydayFrequency?: PaydayFrequency;
   iconType?: HouseholdIconType;
   iconPreset?: string;
   iconData?: string;
@@ -227,4 +231,116 @@ export const SCHEMA_LIMITS = {
   REWARD_COST_MAX_PLK: 100000000,
   FEE_MAX_PCT: 50,
   SWEEP_MAX_PCT: 100,
+  NOTIF_TITLE_MAX: 120,
+  NOTIF_MESSAGE_MAX: 400,
+  NOTIF_RATE_TEXT_MAX: 32,
 } as const;
+
+export type NotificationCategory =
+  | 'goals'
+  | 'treasury'
+  | 'approvals'
+  | 'exchange_rates'
+  | 'claims'
+  | 'system';
+
+export type NotificationPriority = 'critical' | 'high' | 'normal' | 'low';
+export type NotificationPrioritySetting = NotificationPriority | 'disabled';
+
+export type NotificationPreferenceKey =
+  | 'personalGoalReminder'
+  | 'sharedGoalReminder'
+  | 'paydayReminder'
+  | 'treasuryIncome'
+  | 'transactionApproval'
+  | 'taskApproval'
+  | 'exchangeRateUpdate'
+  | 'newClaim'
+  | 'claimStatusUpdate';
+
+export type NotificationType =
+  | 'personal_goal_reminder'
+  | 'shared_goal_reminder'
+  | 'goal_approval_needed'
+  | 'goal_status_update'
+  | 'payday_reminder'
+  | 'treasury_income'
+  | 'transaction_approval'
+  | 'task_approval'
+  | 'transaction_status_update'
+  | 'exchange_rate_update'
+  | 'new_claim'
+  | 'claim_status_update'
+  | 'system';
+
+export type NotificationReferenceType =
+  | 'goal'
+  | 'transaction'
+  | 'claim'
+  | 'household'
+  | 'exchange_rate'
+  | 'system';
+
+export type NotificationActionStatus =
+  | 'none'
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'cancelled'
+  | 'dismissed';
+
+export type ExchangeRatePair = 'QRK/NZD' | 'NCL/NZD';
+export type ExchangeRateDirection = 'both' | 'increase' | 'decrease';
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  householdId: string;
+  householdName: string;
+  category: NotificationCategory;
+  notificationType: NotificationType;
+  title: string;
+  message: string;
+  referenceId: string;
+  referenceType: NotificationReferenceType;
+  isRead: boolean;
+  requiresAction: boolean;
+  actionStatus: NotificationActionStatus;
+  actionUrl: AppView;
+  priority: NotificationPriority;
+  actorUid: string;
+  actorName: string;
+  amountCents: number;
+  amountPlk: number;
+  prevRateText: string;
+  nextRateText: string;
+  pctChange: number;
+  dueDate: string; // YYYY-MM-DD or ''
+  createdAt?: Timestamp | null;
+  readAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface NotificationPreferences {
+  categoryPriorities: Record<NotificationPreferenceKey, NotificationPrioritySetting>;
+  channels: {
+    inApp: boolean;
+    push: boolean;
+    email: boolean;
+  };
+  goalReminderDays: number[]; // subset of [7, 3, 1, 0]
+  paydayReminderDays: number; // 0..14
+  customPaydayDays: number; // 0 = follow household schedule, else 1..90
+  exchangeRate: {
+    enabledPairs: ExchangeRatePair[];
+    thresholdPct: number; // 0.1..50
+    direction: ExchangeRateDirection;
+  };
+  centre: {
+    sortBy: 'priority' | 'chronological';
+    prioritiseImportant: boolean;
+    groupLowPriority: boolean;
+    separateCriticalHigh: boolean;
+  };
+  updatedAt?: Timestamp | null;
+}

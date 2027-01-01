@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Check, ExternalLink, X } from 'lucide-react';
 import {
+  formatPaydayFrequency,
   formatShortDate,
   getMemberColor,
   quoteCashout,
@@ -24,6 +25,7 @@ import type {
 interface DashboardViewProps {
   household: Household;
   currentMember: HouseholdMember;
+  members: HouseholdMember[];
   economy: DerivedEconomy;
   goals: HouseholdGoal[];
   tasks: HouseholdTask[];
@@ -35,6 +37,7 @@ interface DashboardViewProps {
 export function DashboardView({
   household,
   currentMember,
+  members,
   economy,
   goals,
   tasks,
@@ -78,7 +81,8 @@ export function DashboardView({
         currentMember,
         status,
         economy,
-        decisionNotes[tx.id] || ''
+        decisionNotes[tx.id] || '',
+        members
       );
       setDecisionNotes((prev) => {
         const next = { ...prev };
@@ -171,6 +175,12 @@ export function DashboardView({
           detail: tx.note || 'Pool funding deposit',
           value: <CurrencyValue cents={tx.leftCents} prefix="+" />,
         };
+      case 'adhoc':
+        return {
+          title: 'Ad-hoc income',
+          detail: tx.note || 'Extra cycle income',
+          value: <CurrencyValue cents={tx.leftCents} prefix="+" />,
+        };
       case 'close':
         return {
           title: 'Cycle close sweep',
@@ -208,6 +218,7 @@ export function DashboardView({
             {household.name}
           </h1>
           <p className="text-sm text-stone mt-1">
+            {household.paydayFrequency ? `${formatPaydayFrequency(household.paydayFrequency)} cycle · ` : ''}
             Cycle target <CurrencyValue plk={household.target} /> · Cash-out fee {household.feeCash}% · Transfer fee {household.feeXfer}%
           </p>
         </div>

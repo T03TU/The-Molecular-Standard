@@ -3,6 +3,7 @@ import type {
   Household,
   HouseholdMember,
   LedgerTransaction,
+  PaydayFrequency,
   TaskLimit,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
@@ -20,6 +21,116 @@ export const DEFAULT_TARGET_PLK = DEFAULT_TARGET_QRK * PLK_PER_QRK; // 350,000 P
 export const DEFAULT_FEE_CASH = 5;
 export const DEFAULT_FEE_XFER = 2;
 export const DEFAULT_SWEEP_PCT = 50;
+
+export const PAYDAY_FREQUENCY_OPTIONS: ReadonlyArray<{
+  value: PaydayFrequency;
+  label: string;
+  intervalLabel: string;
+  placeholder: string;
+}> = [
+  {
+    value: 'weekly',
+    label: 'Weekly',
+    intervalLabel: 'Every 7 days',
+    placeholder: 'e.g. Weekly pay cycle',
+  },
+  {
+    value: 'fortnightly',
+    label: 'Fortnightly',
+    intervalLabel: 'Every 14 days',
+    placeholder: 'e.g. Fortnightly pay cycle',
+  },
+  {
+    value: 'monthly',
+    label: 'Monthly',
+    intervalLabel: 'Every calendar month',
+    placeholder: 'e.g. Monthly pay cycle',
+  },
+];
+
+export function formatPaydayFrequency(freq?: PaydayFrequency): string {
+  const match = PAYDAY_FREQUENCY_OPTIONS.find((opt) => opt.value === freq);
+  return match ? match.label : 'Not set';
+}
+
+export function getPaydayOption(freq?: PaydayFrequency) {
+  return PAYDAY_FREQUENCY_OPTIONS.find((opt) => opt.value === freq) ?? null;
+}
+
+/** Add days or calendar months safely without timezone drift (YYYY-MM-DD -> YYYY-MM-DD). */
+export function computeNextPaydayDate(lastDateStr: string, frequency: PaydayFrequency): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDateStr)) return '';
+  const [y, m, d] = lastDateStr.split('-').map(Number);
+  if (frequency === 'weekly' || frequency === 'fortnightly') {
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + (frequency === 'weekly' ? 7 : 14));
+    return dt.toISOString().slice(0, 10);
+  }
+  // Monthly: advance 1 calendar month and clamp day to end of target month
+  const totalMonths = y * 12 + (m - 1) + 1;
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonthIdx = totalMonths % 12; // 0..11
+  const lastDayOfNextMonth = new Date(Date.UTC(nextYear, nextMonthIdx + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfNextMonth);
+  const dt = new Date(Date.UTC(nextYear, nextMonthIdx, clampedDay));
+  return dt.toISOString().slice(0, 10);
+}
+
+export interface CurrentPayCycleSummary {
+  lastCloseTx: LedgerTransaction | null;
+  cycleStartDate: string | null;
+  cycleDeposits: LedgerTransaction[];
+  cycleAdhoc: LedgerTransaction[];
+  paydayTotalCents: number;
+  adhocTotalCents: number;
+  totalAddedCents: number;
+  lastPaydayTx: LedgerTransaction | null;
+  nextPaydayDate: string;
+}
+
+export function deriveCurrentCycle(
+  household: Household,
+  transactions: LedgerTransaction[]
+): CurrentPayCycleSummary {
+  const approved = transactions
+    .filter((t) => t.status === 'approved')
+    .slice()
+    .sort((a, b) => txTimeMs(a) - txTimeMs(b) || a.id.localeCompare(b.id));
+
+  let lastCloseIdx = -1;
+  let lastPaydayTx: LedgerTransaction | null = null;
+  for (let i = 0; i < approved.length; i++) {
+    const t = approved[i];
+    if (t.type === 'close') lastCloseIdx = i;
+    if (t.type === 'deposit') lastPaydayTx = t;
+  }
+
+  const lastCloseTx = lastCloseIdx >= 0 ? approved[lastCloseIdx] : null;
+  const cycleTxs = lastCloseIdx >= 0 ? approved.slice(lastCloseIdx + 1) : approved;
+
+  const cycleDeposits = cycleTxs.filter((t) => t.type === 'deposit').reverse();
+  const cycleAdhoc = cycleTxs.filter((t) => t.type === 'adhoc').reverse();
+
+  const paydayTotalCents = cycleDeposits.reduce((sum, t) => sum + t.leftCents, 0);
+  const adhocTotalCents = cycleAdhoc.reduce((sum, t) => sum + t.leftCents, 0);
+
+  const nextPaydayDate =
+    household.paydayFrequency && lastPaydayTx?.date
+      ? computeNextPaydayDate(lastPaydayTx.date, household.paydayFrequency)
+      : '';
+
+  return {
+    lastCloseTx,
+    cycleStartDate: lastCloseTx?.date ?? null,
+    cycleDeposits,
+    cycleAdhoc,
+    paydayTotalCents,
+    adhocTotalCents,
+    totalAddedCents: paydayTotalCents + adhocTotalCents,
+    lastPaydayTx,
+    nextPaydayDate,
+  };
+}
 
 export const MEMBER_COLORS = [
   { name: 'Amber Gold', hex: '#b58428' },
@@ -98,6 +209,7 @@ export function supplyBase(supplyPlk: number, targetPlk: number, redeemedPlk: nu
 /** Exact time order for replaying ledger entries deterministically */
 function txTimeMs(t: LedgerTransaction): number {
   const src = t.decidedAt ?? t.createdAt;
+  if (src === null) return Number.MAX_SAFE_INTEGER;
   if (!src) return 0;
   if (typeof (src as { toMillis?: () => number }).toMillis === 'function') {
     return (src as { toMillis: () => number }).toMillis();
@@ -134,6 +246,7 @@ export function deriveEconomy(
 
     switch (t.type) {
       case 'deposit':
+      case 'adhoc':
         poolCents += t.leftCents;
         break;
       case 'earn':

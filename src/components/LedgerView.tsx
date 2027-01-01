@@ -20,6 +20,7 @@ const TYPE_LABELS: Record<'all' | TxType, string> = {
   reward: 'Reward',
   transfer: 'Transfer',
   deposit: 'Pay day',
+  adhoc: 'Ad-hoc income',
   close: 'Cycle close',
   vault: 'Vault',
   rule: 'Settings',
@@ -161,7 +162,9 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
   }
 
   function formatMoney(tx: LedgerTransaction): ReactNode {
-    if (tx.type === 'deposit') return <CurrencyValue cents={tx.leftCents} prefix="+" prefer="nzd" />;
+    if (tx.type === 'deposit' || tx.type === 'adhoc') {
+      return <CurrencyValue cents={tx.leftCents} prefix="+" prefer="nzd" />;
+    }
     if (tx.type === 'cashout') {
       return tx.status === 'approved' ? (
         <CurrencyValue
@@ -200,6 +203,8 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
         return `Transfer to ${tx.targetName || 'member'}`;
       case 'deposit':
         return 'Pay day deposit';
+      case 'adhoc':
+        return 'Ad-hoc income';
       case 'close':
         return 'Close pay cycle';
       case 'vault':
@@ -335,6 +340,11 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
                       {tx.type === 'deposit' && (
                         <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
                           Income <CurrencyValue cents={tx.incTotal} /> · CAPEX <CurrencyValue cents={tx.capex} /> · OPEX <CurrencyValue cents={tx.opex} />
+                        </p>
+                      )}
+                      {tx.type === 'adhoc' && tx.opex > 0 && (
+                        <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
+                          Gross <CurrencyValue cents={tx.incTotal} /> · Costs/set-aside <CurrencyValue cents={tx.opex} />
                         </p>
                       )}
                       {tx.type === 'cashout' && tx.status === 'approved' && (

@@ -25,6 +25,8 @@ import { GoalsView } from './components/GoalsView';
 import { GuideView } from './components/GuideView';
 import { HouseholdPicker } from './components/HouseholdPicker';
 import { LedgerView } from './components/LedgerView';
+import { NotificationBell } from './components/NotificationBell';
+import { NotificationsView } from './components/NotificationsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RedeemView } from './components/RedeemView';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
@@ -47,6 +49,13 @@ import {
   testConnection,
 } from './lib/firebase';
 import { ensureUserProfile, loadUserHouseholds } from './lib/householdService';
+import {
+  evaluateUserReminders,
+  isNotificationVisibleForUser,
+  mergeNotificationPreferences,
+  resolveNotificationPriority,
+  sendBrowserPush,
+} from './lib/notificationService';
 import { hasPermission } from './lib/rbac';
 import {
   applyTheme,
@@ -55,8 +64,14 @@ import {
   type CustomThemeDefinition,
   type ThemeId,
 } from './lib/theme';
+import {
+  applyFontPreference,
+  getStoredFontPreference,
+  type FontPreference,
+} from './lib/fonts';
 import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
 import type {
+  AppNotification,
   AppView,
   Household,
   HouseholdGoal,
@@ -65,6 +80,7 @@ import type {
   HouseholdSummary,
   HouseholdTask,
   LedgerTransaction,
+  NotificationPreferences,
   UserProfile,
 } from './types';
 
@@ -95,8 +111,21 @@ function AppContent() {
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [householdReady, setHouseholdReady] = useState(false);
 
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() =>
+    mergeNotificationPreferences(null)
+  );
+  const [notifTab, setNotifTab] = useState<'history' | 'preferences'>('history');
+  const [notifNavKey, setNotifNavKey] = useState(0);
+  const notifPrefsRef = useRef<NotificationPreferences>(notifPrefs);
+  const notifInitialLoadedRef = useRef(false);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const attemptedNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifListRef = useRef<AppNotification[]>([]);
+
   const [customThemes, setCustomThemes] = useState<CustomThemeDefinition[]>(() => getCustomThemes());
   const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
+  const [fontPref, setFontPref] = useState<FontPreference>(() => getStoredFontPreference());
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('household');
@@ -104,6 +133,14 @@ function AppContent() {
   const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const tutorialCheckedForUid = useRef<string>('');
+
+  useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
+
+  useEffect(() => {
+    notifListRef.current = notifications;
+  }, [notifications]);
 
   const lockConfigured = useMemo(() => {
     void lockConfigVersion;
@@ -122,6 +159,14 @@ function AppContent() {
     setCustomThemes(nextList);
   }, []);
 
+  const handleFontChange = useCallback(
+    (next: FontPreference) => {
+      const applied = applyFontPreference(next, user?.uid);
+      setFontPref(applied);
+    },
+    [user]
+  );
+
   const handleCompleteTutorial = useCallback(() => {
     setTutorialOpen(false);
     if (user) {
@@ -129,14 +174,14 @@ function AppContent() {
     }
   }, [user]);
 
-  const notify = useCallback((msg: string, tone: ToastTone = 'gold') => {
+  const notify = useCallback((msg: string, tone: ToastTone = 'gold', durationMs = 4200) => {
     setToast({ msg, tone });
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 4200);
+    }, durationMs);
   }, []);
 
   useEffect(() => {
@@ -153,6 +198,8 @@ function AppContent() {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       if (!u) {
+        const fallbackFonts = applyFontPreference(getStoredFontPreference());
+        setFontPref(fallbackFonts);
         setProfile(null);
         setSelectedHouseholdId('');
         setUserHouseholds([]);
@@ -163,6 +210,11 @@ function AppContent() {
         setTasks([]);
         setRewards([]);
         setTransactions([]);
+        setNotifications([]);
+        setNotifPrefs(mergeNotificationPreferences(null));
+        notifInitialLoadedRef.current = false;
+        seenNotifIdsRef.current.clear();
+        attemptedNotifIdsRef.current.clear();
         setHouseholdReady(false);
         setProfileLoading(false);
         setAuthLoading(false);
@@ -170,6 +222,7 @@ function AppContent() {
       }
 
       // Always land on HouseholdPicker after sign-in / unlock
+      setFontPref(applyFontPreference(getStoredFontPreference(u.uid), u.uid));
       setSelectedHouseholdId('');
       if (getAppLockConfig(u.uid)) {
         setAppLockState('locked');
@@ -236,6 +289,69 @@ function AppContent() {
       }
     );
     return () => unsub();
+  }, [user, notify]);
+
+  // Real-time user notification preferences & notification inbox listeners
+  useEffect(() => {
+    if (!user) return;
+    notifInitialLoadedRef.current = false;
+    seenNotifIdsRef.current.clear();
+    attemptedNotifIdsRef.current.clear();
+
+    const unsubPrefs = onSnapshot(
+      doc(db, 'users', user.uid, 'settings', 'notifications'),
+      (snap) => {
+        if (snap.exists()) {
+          setNotifPrefs(mergeNotificationPreferences(snap.data() as Partial<NotificationPreferences>));
+        } else {
+          setNotifPrefs(mergeNotificationPreferences(null));
+        }
+      },
+      () => {
+        // Keep defaults on transient error
+      }
+    );
+
+    const unsubNotifs = onSnapshot(
+      query(
+        collection(db, 'users', user.uid, 'notifications'),
+        orderBy('createdAt', 'desc'),
+        limit(100)
+      ),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as AppNotification);
+        setNotifications(list);
+
+        if (!notifInitialLoadedRef.current) {
+          list.forEach((item) => seenNotifIdsRef.current.add(item.id));
+          notifInitialLoadedRef.current = true;
+          return;
+        }
+
+        const prefsNow = notifPrefsRef.current;
+        for (const item of list) {
+          if (seenNotifIdsRef.current.has(item.id)) continue;
+          seenNotifIdsRef.current.add(item.id);
+          if (item.isRead) continue;
+          const eff = resolveNotificationPriority(item, prefsNow);
+          if (eff === 'disabled') continue;
+          if (prefsNow.channels.push) {
+            sendBrowserPush(item);
+          }
+          if (prefsNow.channels.inApp && (eff === 'critical' || eff === 'high')) {
+            notify(item.title, eff === 'critical' ? 'error' : 'gold', eff === 'critical' ? 9500 : 5200);
+          }
+        }
+      },
+      () => {
+        // Keep existing state on transient listener error
+      }
+    );
+
+    return () => {
+      unsubPrefs();
+      unsubNotifs();
+    };
   }, [user, notify]);
 
   const refreshUserHouseholds = useCallback(async () => {
@@ -434,6 +550,35 @@ function AppContent() {
     if (!household) return null;
     return deriveEconomy(household, members, transactions);
   }, [household, members, transactions]);
+
+  // Idempotent evaluator for time-dependent reminders (goals, payday, FX thresholds)
+  useEffect(() => {
+    if (!user || !householdReady || !household || !currentMember || !economy || appLockState !== 'unlocked') {
+      return;
+    }
+    const run = () => {
+      const existingIds = new Set(notifListRef.current.map((n) => n.id));
+      void evaluateUserReminders({
+        uid: user.uid,
+        household,
+        currentMember,
+        goals,
+        transactions,
+        economy,
+        prefs: notifPrefs,
+        existingIds,
+        attemptedIds: attemptedNotifIdsRef.current,
+      });
+    };
+    run();
+    const timer = window.setInterval(run, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [user, householdReady, household, currentMember, goals, transactions, economy, notifPrefs, appLockState]);
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.isRead && isNotificationVisibleForUser(n, notifPrefs)).length,
+    [notifications, notifPrefs]
+  );
 
   const pendingCount = useMemo(
     () => transactions.filter((t) => t.status === 'pending').length,
@@ -644,6 +789,27 @@ function AppContent() {
         activeView={activeView}
         pendingCount={pendingCount}
         pendingGoalsCount={pendingGoalsCount}
+        unreadNotificationsCount={unreadNotificationsCount}
+        notificationSlot={
+          <NotificationBell
+            uid={user.uid}
+            household={household}
+            currentMember={currentMember}
+            members={members}
+            economy={economy}
+            goals={goals}
+            transactions={transactions}
+            notifications={notifications}
+            prefs={notifPrefs}
+            onOpenCentre={(nextTab) => {
+              setNotifTab(nextTab);
+              setNotifNavKey((k) => k + 1);
+              setActiveView('notifications');
+            }}
+            onNavigate={setActiveView}
+            notify={notify}
+          />
+        }
         theme={theme}
         customThemes={customThemes}
         onThemeChange={handleThemeChange}
@@ -667,6 +833,7 @@ function AppContent() {
           <DashboardView
             household={household}
             currentMember={currentMember}
+            members={members}
             economy={economy}
             goals={goals}
             tasks={tasks}
@@ -688,6 +855,7 @@ function AppContent() {
           <EarnView
             household={household}
             currentMember={currentMember}
+            members={members}
             economy={economy}
             tasks={tasks}
             transactions={transactions}
@@ -716,7 +884,27 @@ function AppContent() {
           <TreasuryView
             household={household}
             currentMember={currentMember}
+            members={members}
             economy={economy}
+            transactions={transactions}
+            notify={notify}
+          />
+        )}
+        {activeView === 'notifications' && (
+          <NotificationsView
+            key={`${notifTab}-${notifNavKey}`}
+            uid={user.uid}
+            household={household}
+            currentMember={currentMember}
+            members={members}
+            economy={economy}
+            goals={goals}
+            transactions={transactions}
+            notifications={notifications}
+            prefs={notifPrefs}
+            initialTab={notifTab}
+            onPrefsSaved={(next) => setNotifPrefs(next)}
+            onNavigate={setActiveView}
             notify={notify}
           />
         )}
@@ -731,9 +919,11 @@ function AppContent() {
             rewards={rewards}
             theme={theme}
             customThemes={customThemes}
+            fontPref={fontPref}
             initialTab={settingsTab}
             onThemeChange={handleThemeChange}
             onCustomThemesChange={handleCustomThemesChange}
+            onFontChange={handleFontChange}
             onLeftHousehold={handleLeftHousehold}
             onLockNow={handleLockApp}
             onLockConfigChanged={() => setLockConfigVersion((v) => v + 1)}

@@ -55,6 +55,7 @@
         "feeCash": { "type": "number", "description": "Cash-out fee percentage (0-50)" },
         "feeXfer": { "type": "number", "description": "Transfer burn fee percentage (0-50)" },
         "sweep": { "type": "number", "description": "Unclaimed pool sweep percentage to vault (0-100)" },
+        "paydayFrequency": { "type": "string", "enum": ["weekly", "fortnightly", "monthly"], "description": "Recurring pay day schedule (weekly, fortnightly, or monthly)" },
         "iconType": { "type": "string", "enum": ["default", "preset", "custom"] },
         "iconPreset": { "type": "string", "maxLength": 32 },
         "iconData": { "type": "string", "maxLength": 80000 },
@@ -157,7 +158,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["deposit", "earn", "cashout", "reward", "transfer", "close", "vault", "rule"] },
+        "type": { "type": "string", "enum": ["deposit", "adhoc", "earn", "cashout", "reward", "transfer", "close", "vault", "rule"] },
         "by": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "byName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
@@ -204,6 +205,65 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Private real-time notification document delivered to a user's inbox with idempotent ID and optional action state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "householdName": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["goals", "treasury", "approvals", "exchange_rates", "claims", "system"] },
+        "notificationType": { "type": "string", "enum": ["personal_goal_reminder", "shared_goal_reminder", "goal_approval_needed", "goal_status_update", "payday_reminder", "treasury_income", "transaction_approval", "task_approval", "transaction_status_update", "exchange_rate_update", "new_claim", "claim_status_update", "system"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "referenceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "referenceType": { "type": "string", "enum": ["goal", "transaction", "claim", "household", "exchange_rate", "system"] },
+        "isRead": { "type": "boolean" },
+        "requiresAction": { "type": "boolean" },
+        "actionStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected", "cancelled", "dismissed"] },
+        "actionUrl": { "type": "string", "enum": ["dashboard", "goals", "earn", "redeem", "ledger", "treasury", "settings", "guide", "notifications"] },
+        "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "actorName": { "type": "string", "maxLength": 60 },
+        "amountCents": { "type": "number" },
+        "amountPlk": { "type": "number" },
+        "prevRateText": { "type": "string", "maxLength": 32 },
+        "nextRateText": { "type": "string", "maxLength": 32 },
+        "pctChange": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "householdId", "householdName", "category", "notificationType",
+        "title", "message", "referenceId", "referenceType", "isRead", "requiresAction",
+        "actionStatus", "actionUrl", "priority", "actorUid", "actorName",
+        "amountCents", "amountPlk", "prevRateText", "nextRateText", "pctChange", "dueDate",
+        "createdAt", "readAt", "updatedAt"
+      ]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "description": "Per-user custom notification priorities, delivery channels, reminder intervals, and centre display preferences.",
+      "type": "object",
+      "properties": {
+        "categoryPriorities": { "type": "object" },
+        "channels": { "type": "object" },
+        "goalReminderDays": { "type": "array", "items": { "type": "number" } },
+        "paydayReminderDays": { "type": "number" },
+        "customPaydayDays": { "type": "number" },
+        "exchangeRate": { "type": "object" },
+        "centre": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "categoryPriorities", "channels", "goalReminderDays",
+        "paydayReminderDays", "customPaydayDays", "exchangeRate", "centre", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -246,6 +306,14 @@
     "/households/{householdId}/adminSecrets/{secretId}": {
       "schema": { "$ref": "#/entities/AdminSecret" },
       "description": "Admin-only household secrets such as the active invite code."
+    },
+    "/users/{uid}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Private real-time notification inbox isolated to each user."
+    },
+    "/users/{uid}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/NotificationPreferences" },
+      "description": "Private per-user preferences including notification priorities and delivery settings."
     }
   }
 }

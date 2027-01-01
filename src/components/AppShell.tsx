@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   ArrowLeftRight,
+  Bell,
   BookOpen,
   Gift,
   GraduationCap,
@@ -35,6 +36,8 @@ interface AppShellProps {
   activeView: AppView;
   pendingCount: number;
   pendingGoalsCount: number;
+  unreadNotificationsCount?: number;
+  notificationSlot?: ReactNode;
   theme: ThemeId;
   customThemes: CustomThemeDefinition[];
   onThemeChange: (next: ThemeId) => void;
@@ -55,6 +58,7 @@ const VIEW_LABELS: Record<AppView, string> = {
   redeem: 'Redeem',
   ledger: 'Ledger',
   treasury: 'Treasury',
+  notifications: 'Notifications',
   settings: 'Settings',
   guide: 'How It Works',
 };
@@ -65,6 +69,8 @@ export function AppShell({
   activeView,
   pendingCount,
   pendingGoalsCount,
+  unreadNotificationsCount = 0,
+  notificationSlot,
   theme,
   customThemes,
   onThemeChange,
@@ -91,6 +97,7 @@ export function AppShell({
     { id: 'earn', label: 'Earn', icon: ListChecks },
     { id: 'redeem', label: 'Redeem', icon: Gift },
     { id: 'ledger', label: 'Ledger', icon: ScrollText },
+    { id: 'notifications', label: 'Notifications', icon: Bell },
     { id: 'settings', label: 'Settings', icon: Settings },
     { id: 'guide', label: 'How It Works', icon: BookOpen },
   ];
@@ -200,6 +207,11 @@ export function AppShell({
                 {item.id === 'goals' && pendingGoalsCount > 0 && (
                   <span className="font-mono text-xs tabular-nums text-gold" title="Awaiting your approval">
                     {pendingGoalsCount}
+                  </span>
+                )}
+                {item.id === 'notifications' && unreadNotificationsCount > 0 && (
+                  <span className="font-mono text-xs tabular-nums text-gold" title="Unread notifications">
+                    {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                   </span>
                 )}
               </button>
@@ -368,6 +380,7 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {notificationSlot}
             <div
               className="inline-flex items-center rounded-lg border border-line bg-panel p-0.5 shrink-0"
               role="group"
@@ -447,7 +460,7 @@ export function AppShell({
               type="button"
               onClick={() => setMobileOpen(true)}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
-                ['ledger', 'settings', 'guide', 'treasury'].includes(activeView)
+                ['ledger', 'settings', 'guide', 'treasury', 'notifications'].includes(activeView)
                   ? 'text-gold-bright'
                   : 'text-stone-dim hover:text-ivory'
               }`}

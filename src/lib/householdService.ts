@@ -34,6 +34,18 @@ import {
   type EncryptedEnvelope,
 } from './crypto';
 import { assertPermission, canCancelTransaction, canDeleteGoal } from './rbac';
+import {
+  emitClaimOrRequestNotifications,
+  emitGoalProposedNotifications,
+  emitGoalVoteNotifications,
+  emitTransactionDecisionNotifications,
+  emitTreasuryIncomeNotifications,
+} from './notificationService';
+
+export interface NotificationContext {
+  household: Pick<Household, 'id' | 'name'>;
+  members: HouseholdMember[];
+}
 
 export const ADMIN_ONLY_INVITE_SENTINEL = 'ADMINONLY1';
 
@@ -69,6 +81,7 @@ import type {
   InviteCodeDoc,
   LedgerTransaction,
   MemberRole,
+  PaydayFrequency,
   TaskLimit,
   TxStatus,
   TxType,
@@ -510,7 +523,8 @@ export async function submitEarnClaim(
   date: string,
   note: string,
   proofUrl: string,
-  photoData: string
+  photoData: string,
+  notifyCtx?: NotificationContext
 ): Promise<void> {
   assertPermission(member, 'transactions:submit');
   const safeUrl = sanitizeSafeUrl(sanitizeStr(proofUrl, SCHEMA_LIMITS.PROOF_URL_MAX));
@@ -518,12 +532,13 @@ export async function submitEarnClaim(
     throw new Error('Proof link must start with https:// or http://.');
   }
   const id = makeId('tx');
+  const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX);
   const payload = {
     ...emptyTxBase(id, 'earn', member.uid, member.displayName, 'pending', date),
     taskId: task.id,
     taskName: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
     amt: task.amt,
-    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+    note: cleanNote,
     proofUrl: safeUrl,
     photoData: photoData.slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
   };
@@ -532,25 +547,49 @@ export async function submitEarnClaim(
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
   }
+  if (notifyCtx) {
+    void emitClaimOrRequestNotifications(notifyCtx.household, notifyCtx.members, member, {
+      id,
+      type: 'earn',
+      title: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
+      detail: cleanNote || 'Proof attached',
+      amtPlk: task.amt,
+      date,
+    });
+  }
 }
 
 export async function submitCashoutRequest(
   householdId: string,
   member: HouseholdMember,
   amtPlk: number,
-  note: string
+  note: string,
+  notifyCtx?: NotificationContext
 ): Promise<void> {
   assertPermission(member, 'transactions:submit');
   const id = makeId('tx');
+  const date = todayDateStr();
+  const cleanAmt = Math.round(amtPlk);
+  const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX);
   const payload = {
-    ...emptyTxBase(id, 'cashout', member.uid, member.displayName, 'pending', todayDateStr()),
-    amt: Math.round(amtPlk),
-    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+    ...emptyTxBase(id, 'cashout', member.uid, member.displayName, 'pending', date),
+    amt: cleanAmt,
+    note: cleanNote,
   };
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+  if (notifyCtx) {
+    void emitClaimOrRequestNotifications(notifyCtx.household, notifyCtx.members, member, {
+      id,
+      type: 'cashout',
+      title: 'NZD cash-out',
+      detail: cleanNote || 'Pool redemption request',
+      amtPlk: cleanAmt,
+      date,
+    });
   }
 }
 
@@ -558,22 +597,35 @@ export async function submitRewardRedemption(
   householdId: string,
   member: HouseholdMember,
   reward: HouseholdReward,
-  note: string
+  note: string,
+  notifyCtx?: NotificationContext
 ): Promise<void> {
   assertPermission(member, 'transactions:submit');
   const id = makeId('tx');
+  const date = todayDateStr();
+  const cleanNote = sanitizeStr(note || reward.description, SCHEMA_LIMITS.NOTE_MAX);
   const payload = {
-    ...emptyTxBase(id, 'reward', member.uid, member.displayName, 'pending', todayDateStr()),
+    ...emptyTxBase(id, 'reward', member.uid, member.displayName, 'pending', date),
     rewardId: reward.id,
     rewardTitle: sanitizeStr(reward.title, SCHEMA_LIMITS.REWARD_TITLE_MAX),
     amt: reward.costPlk,
     netCents: reward.cashBackedCents,
-    note: sanitizeStr(note || reward.description, SCHEMA_LIMITS.NOTE_MAX),
+    note: cleanNote,
   };
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+  if (notifyCtx) {
+    void emitClaimOrRequestNotifications(notifyCtx.household, notifyCtx.members, member, {
+      id,
+      type: 'reward',
+      title: sanitizeStr(reward.title, SCHEMA_LIMITS.REWARD_TITLE_MAX),
+      detail: cleanNote || 'Reward redemption',
+      amtPlk: reward.costPlk,
+      date,
+    });
   }
 }
 
@@ -583,24 +635,76 @@ export async function submitTransfer(
   recipient: HouseholdMember,
   amtPlk: number,
   feeXferPct: number,
-  terms: string
+  terms: string,
+  notifyCtx?: NotificationContext
 ): Promise<void> {
   assertPermission(sender, 'transactions:submit');
   const id = makeId('tx');
+  const date = todayDateStr();
   const cleanAmt = Math.round(amtPlk);
   const feePlk = Math.round((cleanAmt * feeXferPct) / 100);
+  const cleanTerms = sanitizeStr(terms, SCHEMA_LIMITS.NOTE_MAX);
   const payload = {
-    ...emptyTxBase(id, 'transfer', sender.uid, sender.displayName, 'pending', todayDateStr()),
+    ...emptyTxBase(id, 'transfer', sender.uid, sender.displayName, 'pending', date),
     amt: cleanAmt,
     feePlk,
     targetUid: recipient.uid,
     targetName: sanitizeStr(recipient.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
-    note: sanitizeStr(terms, SCHEMA_LIMITS.NOTE_MAX),
+    note: cleanTerms,
   };
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+  if (notifyCtx) {
+    void emitClaimOrRequestNotifications(notifyCtx.household, notifyCtx.members, sender, {
+      id,
+      type: 'transfer',
+      title: `Transfer to ${recipient.displayName}`,
+      detail: cleanTerms || 'Peer transfer request',
+      amtPlk: cleanAmt,
+      date,
+      targetUid: recipient.uid,
+      targetName: recipient.displayName,
+    });
+  }
+}
+
+export async function updatePaydayFrequency(
+  household: Household,
+  admin: HouseholdMember,
+  frequency: PaydayFrequency
+): Promise<void> {
+  assertPermission(admin, 'treasury:manage', 'Only household Admins can set the payday frequency.');
+  const allowed: PaydayFrequency[] = ['weekly', 'fortnightly', 'monthly'];
+  if (!allowed.includes(frequency)) {
+    throw new Error('Choose weekly, fortnightly, or monthly.');
+  }
+  if (household.paydayFrequency === frequency) return;
+
+  const label = frequency.charAt(0).toUpperCase() + frequency.slice(1);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'households', household.id), {
+    paydayFrequency: frequency,
+    updatedAt: serverTimestamp(),
+  });
+
+  const txId = makeId('tx');
+  batch.set(doc(db, 'households', household.id, 'transactions', txId), {
+    ...emptyTxBase(txId, 'rule', admin.uid, admin.displayName, 'approved', todayDateStr()),
+    note: sanitizeStr(
+      household.paydayFrequency
+        ? `Payday frequency changed from ${household.paydayFrequency} to ${frequency}`
+        : `Payday frequency set to ${label}`,
+      SCHEMA_LIMITS.NOTE_MAX
+    ),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}`);
   }
 }
 
@@ -611,10 +715,17 @@ export async function submitPaydayDeposit(
   capexCents: number,
   opexCents: number,
   note: string,
-  approveImmediately = true
+  approveImmediately = true,
+  dateStr?: string,
+  notifyCtx?: NotificationContext
 ): Promise<void> {
   assertPermission(admin, 'treasury:manage', 'Only household Admins can record pay day deposits.');
-  const leftCents = Math.max(0, incTotalCents - capexCents - opexCents);
+  const cleanInc = Math.max(0, Math.round(incTotalCents));
+  const cleanCapex = Math.max(0, Math.round(capexCents));
+  const cleanOpex = Math.max(0, Math.round(opexCents));
+  const leftCents = Math.max(0, cleanInc - cleanCapex - cleanOpex);
+  const date = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : todayDateStr();
+  const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX);
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(
@@ -623,18 +734,79 @@ export async function submitPaydayDeposit(
       admin.uid,
       admin.displayName,
       approveImmediately ? 'approved' : 'pending',
-      todayDateStr()
+      date
     ),
-    incTotal: Math.round(incTotalCents),
-    capex: Math.round(capexCents),
-    opex: Math.round(opexCents),
-    leftCents: Math.round(leftCents),
-    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+    incTotal: cleanInc,
+    capex: cleanCapex,
+    opex: cleanOpex,
+    leftCents,
+    note: cleanNote,
   };
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+  if (notifyCtx && approveImmediately) {
+    void emitTreasuryIncomeNotifications(notifyCtx.household, notifyCtx.members, admin, {
+      txId: id,
+      kind: 'deposit',
+      netCents: leftCents,
+      date,
+      note: cleanNote,
+    });
+  }
+}
+
+export async function submitAdhocIncome(
+  household: Household,
+  admin: HouseholdMember,
+  grossCents: number,
+  deductionCents: number,
+  dateStr: string,
+  note: string,
+  members?: HouseholdMember[]
+): Promise<void> {
+  assertPermission(admin, 'treasury:manage', 'Only household Admins can record ad-hoc income.');
+  if (!household.paydayFrequency) {
+    throw new Error('Set the household payday frequency first.');
+  }
+  const cleanGross = Math.round(grossCents);
+  const cleanDeduction = Math.max(0, Math.round(deductionCents));
+  const leftCents = cleanGross - cleanDeduction;
+  if (cleanGross <= 0 || leftCents <= 0) {
+    throw new Error('Net ad-hoc income added to the pool must be greater than $0.00.');
+  }
+  const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX);
+  if (!cleanNote) {
+    throw new Error('Please describe the source of this ad-hoc income.');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    throw new Error('Please select a valid date.');
+  }
+
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(id, 'adhoc', admin.uid, admin.displayName, 'approved', dateStr),
+    incTotal: cleanGross,
+    capex: 0,
+    opex: cleanDeduction,
+    leftCents,
+    note: cleanNote,
+  };
+  try {
+    await setDoc(doc(db, 'households', household.id, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${household.id}/transactions/${id}`);
+  }
+  if (members && members.length > 0) {
+    void emitTreasuryIncomeNotifications(household, members, admin, {
+      txId: id,
+      kind: 'adhoc',
+      netCents: leftCents,
+      date: dateStr,
+      note: cleanNote,
+    });
   }
 }
 
@@ -700,7 +872,8 @@ export async function decideTransaction(
   actor: HouseholdMember,
   status: 'approved' | 'rejected' | 'cancelled',
   economy: DerivedEconomy,
-  decisionNote = ''
+  decisionNote = '',
+  members?: HouseholdMember[]
 ): Promise<void> {
   if (tx.status !== 'pending') {
     throw new Error('This transaction has already been finalized.');
@@ -721,6 +894,7 @@ export async function decideTransaction(
         updatedAt: serverTimestamp(),
         decidedAt: serverTimestamp(),
       });
+      void emitTransactionDecisionNotifications(household, actor, tx, status, cleanDecisionNote, members);
       return;
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/transactions/${tx.id}`);
@@ -774,6 +948,14 @@ export async function decideTransaction(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/transactions/${tx.id}`);
   }
+  void emitTransactionDecisionNotifications(
+    household,
+    actor,
+    { ...tx, netCents, feeCents, sweptCents },
+    status,
+    cleanDecisionNote,
+    members
+  );
 }
 
 export async function saveTask(
@@ -1233,7 +1415,8 @@ export async function proposeGoal(
     unit: string;
     targetDate: string;
     rewardNote: string;
-  }
+  },
+  householdName = 'Household'
 ): Promise<void> {
   const title = sanitizeStr(input.title, SCHEMA_LIMITS.GOAL_TITLE_MAX);
   if (!title) throw new Error('Goal title is required.');
@@ -1275,12 +1458,25 @@ export async function proposeGoal(
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/goals/${id}`);
   }
+  if (!autoApproved) {
+    void emitGoalProposedNotifications(
+      { id: householdId, name: householdName },
+      proposer,
+      id,
+      title,
+      input.scope,
+      targetDate,
+      requiredApprovers,
+      false
+    );
+  }
 }
 
 export async function approveGoal(
   householdId: string,
   goal: HouseholdGoal,
-  voter: HouseholdMember
+  voter: HouseholdMember,
+  householdName = 'Household'
 ): Promise<'active' | 'proposed'> {
   if (goal.status !== 'proposed') {
     throw new Error('This goal is no longer awaiting approval.');
@@ -1299,6 +1495,12 @@ export async function approveGoal(
       updatedAt: serverTimestamp(),
       ...(allApproved ? { approvedAt: serverTimestamp() } : {}),
     });
+    void emitGoalVoteNotifications(
+      { id: householdId, name: householdName },
+      voter,
+      goal,
+      allApproved ? 'activated' : 'approved'
+    );
     return nextStatus;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
@@ -1309,7 +1511,8 @@ export async function declineGoal(
   householdId: string,
   goal: HouseholdGoal,
   voter: HouseholdMember,
-  note: string
+  note: string,
+  householdName = 'Household'
 ): Promise<void> {
   if (goal.status !== 'proposed') {
     throw new Error('This goal is no longer awaiting approval.');
@@ -1327,6 +1530,13 @@ export async function declineGoal(
       rejectionNote: cleanNote ? `${voter.displayName}: ${cleanNote}` : `${voter.displayName} requested changes`,
       updatedAt: serverTimestamp(),
     });
+    void emitGoalVoteNotifications(
+      { id: householdId, name: householdName },
+      voter,
+      goal,
+      'declined',
+      cleanNote
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
   }
@@ -1366,7 +1576,8 @@ export async function reviseAndReproposeGoal(
     unit: string;
     targetDate: string;
     rewardNote: string;
-  }
+  },
+  householdName = 'Household'
 ): Promise<void> {
   const title = sanitizeStr(input.title, SCHEMA_LIMITS.GOAL_TITLE_MAX);
   if (!title) throw new Error('Goal title is required.');
@@ -1395,6 +1606,18 @@ export async function reviseAndReproposeGoal(
       updatedAt: serverTimestamp(),
       ...(autoApproved ? { approvedAt: serverTimestamp() } : { approvedAt: null }),
     });
+    if (!autoApproved) {
+      void emitGoalProposedNotifications(
+        { id: householdId, name: householdName },
+        proposer,
+        goal.id,
+        title,
+        goal.scope,
+        targetDate,
+        requiredApprovers,
+        true
+      );
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
   }

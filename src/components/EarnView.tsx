@@ -19,6 +19,7 @@ import { SCHEMA_LIMITS } from '../types';
 interface EarnViewProps {
   household: Household;
   currentMember: HouseholdMember;
+  members: HouseholdMember[];
   economy: DerivedEconomy;
   tasks: HouseholdTask[];
   transactions: LedgerTransaction[];
@@ -28,6 +29,7 @@ interface EarnViewProps {
 export function EarnView({
   household,
   currentMember,
+  members,
   economy,
   tasks,
   transactions,
@@ -120,7 +122,8 @@ export function EarnView({
         date,
         note,
         proofUrl,
-        photoData
+        photoData,
+        { household, members }
       );
       notify(`Claim submitted for ${selectedTask.name}. Waiting for Admin approval.`, 'sage');
       setSelectedTask(null);

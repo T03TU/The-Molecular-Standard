@@ -1,36 +1,87 @@
-import { useState, type FormEvent } from 'react';
-import { formatNzd } from '../lib/economy';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Calendar, PlusCircle } from 'lucide-react';
+import {
+  PAYDAY_FREQUENCY_OPTIONS,
+  deriveCurrentCycle,
+  formatNzd,
+  formatPaydayFrequency,
+  formatShortDate,
+  getPaydayOption,
+  todayDateStr,
+} from '../lib/economy';
 import { CurrencyValue } from './CurrencyValue';
 import { DualCurrencyInput } from './DualCurrencyInput';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
+  submitAdhocIncome,
   submitCycleClose,
   submitPaydayDeposit,
   submitVaultWithdrawal,
+  updatePaydayFrequency,
 } from '../lib/householdService';
 import { hasPermission } from '../lib/rbac';
-import type { DerivedEconomy, Household, HouseholdMember } from '../types';
+import type {
+  DerivedEconomy,
+  Household,
+  HouseholdMember,
+  LedgerTransaction,
+  PaydayFrequency,
+} from '../types';
 import { SCHEMA_LIMITS } from '../types';
 
 interface TreasuryViewProps {
   household: Household;
   currentMember: HouseholdMember;
+  members: HouseholdMember[];
   economy: DerivedEconomy;
+  transactions: LedgerTransaction[];
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
 export function TreasuryView({
   household,
   currentMember,
+  members,
   economy,
+  transactions,
   notify,
 }: TreasuryViewProps) {
+  const today = todayDateStr();
+  const hasFrequency = Boolean(household.paydayFrequency);
+  const activeOption = getPaydayOption(household.paydayFrequency);
+
+  const cycle = useMemo(
+    () => deriveCurrentCycle(household, transactions),
+    [household, transactions]
+  );
+
+  // Payday frequency admission state
+  const [selectedFreq, setSelectedFreq] = useState<PaydayFrequency | ''>(
+    household.paydayFrequency ?? ''
+  );
+  const [freqBusy, setFreqBusy] = useState(false);
+
+  useEffect(() => {
+    setSelectedFreq(household.paydayFrequency ?? '');
+  }, [household.paydayFrequency]);
+
+  // Scheduled payday deposit state
   const [incTotal, setIncTotal] = useState('');
   const [capex, setCapex] = useState('');
   const [opex, setOpex] = useState('');
+  const [depDate, setDepDate] = useState(today);
   const [depNote, setDepNote] = useState('');
   const [depBusy, setDepBusy] = useState(false);
 
+  // Ad-hoc income within current pay cycle state
+  const [adhocGross, setAdhocGross] = useState('');
+  const [adhocDeduction, setAdhocDeduction] = useState('');
+  const [adhocDate, setAdhocDate] = useState(today);
+  const [adhocNote, setAdhocNote] = useState('');
+  const [showAdhocDeduction, setShowAdhocDeduction] = useState(false);
+  const [adhocBusy, setAdhocBusy] = useState(false);
+
+  // Cycle close & vault state
   const [closeNote, setCloseNote] = useState('');
   const [closeBusy, setCloseBusy] = useState(false);
 
@@ -43,21 +94,75 @@ export function TreasuryView({
   const opexCents = Math.round((Number(opex) || 0) * 100);
   const leftCents = incCents - capexCents - opexCents;
 
+  const adhocGrossCents = Math.round((Number(adhocGross) || 0) * 100);
+  const adhocDeductCents = showAdhocDeduction
+    ? Math.max(0, Math.round((Number(adhocDeduction) || 0) * 100))
+    : 0;
+  const adhocNetCents = adhocGrossCents - adhocDeductCents;
+
+  const cycleStartDate = cycle.cycleStartDate;
+  const safeCycleMinDate = cycleStartDate && cycleStartDate <= today ? cycleStartDate : undefined;
+  const depDateOutOfRange = Boolean(
+    !depDate || (safeCycleMinDate && depDate < safeCycleMinDate) || depDate > today
+  );
+  const adhocDateOutOfRange = Boolean(
+    !adhocDate || (safeCycleMinDate && adhocDate < safeCycleMinDate) || adhocDate > today
+  );
+
+  const cycleEntries = useMemo(() => {
+    const combined = [...cycle.cycleDeposits, ...cycle.cycleAdhoc];
+    return combined.sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      const aMs = a.createdAt && typeof a.createdAt.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+      const bMs = b.createdAt && typeof b.createdAt.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+      return bMs - aMs || b.id.localeCompare(a.id);
+    });
+  }, [cycle.cycleDeposits, cycle.cycleAdhoc]);
+
   if (!hasPermission(currentMember, 'treasury:manage')) {
     return (
       <div className="border border-line bg-panel rounded-xl p-8 text-center">
         <h1 className="font-serif text-3xl text-gold-bright mb-2">Admin Access Only</h1>
         <p className="text-sm text-stone">
-          Treasury operations—pay days, cycle closes, and vault withdrawals—are restricted to household Admins.
+          Treasury operations—pay days, ad-hoc income, cycle closes, and vault withdrawals—are restricted to household Admins.
         </p>
       </div>
     );
   }
 
+  async function handleSaveFrequency() {
+    if (!selectedFreq) {
+      notify('Select weekly, fortnightly, or monthly first.', 'error');
+      return;
+    }
+    setFreqBusy(true);
+    try {
+      await updatePaydayFrequency(household, currentMember, selectedFreq);
+      notify(`Payday frequency saved: ${formatPaydayFrequency(selectedFreq)}.`, 'sage');
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setFreqBusy(false);
+    }
+  }
+
   async function handleDeposit(e: FormEvent) {
     e.preventDefault();
+    if (!household.paydayFrequency) {
+      notify('Please set the household payday frequency first.', 'error');
+      return;
+    }
     if (leftCents < 0) {
       notify('Costs exceed income, so nothing can be added to the pool.', 'error');
+      return;
+    }
+    if (depDateOutOfRange) {
+      notify(
+        cycleStartDate
+          ? `Choose a date between ${formatShortDate(cycleStartDate)} and today.`
+          : 'Choose a valid date up to today.',
+        'error'
+      );
       return;
     }
     setDepBusy(true);
@@ -68,18 +173,68 @@ export function TreasuryView({
         incCents,
         capexCents,
         opexCents,
-        depNote || 'Pay day deposit',
-        true
+        depNote || `${formatPaydayFrequency(household.paydayFrequency)} pay day deposit`,
+        true,
+        depDate,
+        { household, members }
       );
       notify(`Added ${formatNzd(leftCents)} to the reward pool.`, 'sage');
       setIncTotal('');
       setCapex('');
       setOpex('');
+      setDepDate(today);
       setDepNote('');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
     } finally {
       setDepBusy(false);
+    }
+  }
+
+  async function handleAdhocSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!household.paydayFrequency) {
+      notify('Please set the household payday frequency first.', 'error');
+      return;
+    }
+    if (adhocNetCents <= 0) {
+      notify('Net ad-hoc income added to the pool must be greater than $0.00.', 'error');
+      return;
+    }
+    if (!adhocNote.trim()) {
+      notify('Please enter the source or description for this ad-hoc income.', 'error');
+      return;
+    }
+    if (adhocDateOutOfRange) {
+      notify(
+        cycleStartDate
+          ? `Ad-hoc income must be dated within the current cycle (${formatShortDate(cycleStartDate)} – today).`
+          : 'Choose a valid date up to today.',
+        'error'
+      );
+      return;
+    }
+    setAdhocBusy(true);
+    try {
+      await submitAdhocIncome(
+        household,
+        currentMember,
+        adhocGrossCents,
+        adhocDeductCents,
+        adhocDate,
+        adhocNote,
+        members
+      );
+      notify(`Added ${formatNzd(adhocNetCents)} ad-hoc income to the current cycle pool.`, 'sage');
+      setAdhocGross('');
+      setAdhocDeduction('');
+      setAdhocDate(today);
+      setAdhocNote('');
+      setShowAdhocDeduction(false);
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setAdhocBusy(false);
     }
   }
 
@@ -91,7 +246,8 @@ export function TreasuryView({
         household.id,
         currentMember,
         economy.sweepableCents,
-        closeNote || 'End of pay cycle sweep to savings vault',
+        closeNote ||
+          `End of ${formatPaydayFrequency(household.paydayFrequency).toLowerCase()} pay cycle sweep to savings vault`,
         true
       );
       notify(
@@ -126,6 +282,8 @@ export function TreasuryView({
     }
   }
 
+  const freqChanged = Boolean(selectedFreq && selectedFreq !== household.paydayFrequency);
+
   return (
     <div className="space-y-8">
       <div>
@@ -134,7 +292,7 @@ export function TreasuryView({
         </p>
         <h1 className="font-serif text-4xl text-gold-bright">Pay Days, Cycles &amp; Vault</h1>
         <p className="text-sm text-stone mt-1">
-          Keep real bank balances aligned with the reward pool and locked savings vault.
+          Set your payday schedule, record regular and ad-hoc income for the active cycle, and keep real bank balances aligned.
         </p>
       </div>
 
@@ -160,92 +318,446 @@ export function TreasuryView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Pay Day Deposit */}
-        <form
-          onSubmit={handleDeposit}
-          className="border border-line bg-panel rounded-xl p-6 space-y-4"
-        >
-          <div>
-            <h2 className="font-serif text-2xl text-gold-bright mb-1">Record pay day</h2>
-            <p className="text-sm text-stone">
-              Combined household income minus mandatory CAPEX and OPEX funds the reward pool.
+      {/* Payday Frequency Admission */}
+      <section
+        aria-labelledby="payday-frequency-heading"
+        className={`rounded-xl p-5 sm:p-6 border ${
+          hasFrequency ? 'border-line bg-panel' : 'border-gold/55 bg-panel'
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-1 max-w-xl">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-gold shrink-0" />
+              <h2
+                id="payday-frequency-heading"
+                className="font-serif text-2xl text-gold-bright"
+              >
+                Payday frequency
+              </h2>
+            </div>
+            <p className="text-sm text-stone leading-relaxed">
+              {hasFrequency ? (
+                <>
+                  Regular household pay days occur{' '}
+                  <span className="text-ivory font-medium">
+                    {activeOption?.label.toLowerCase()}
+                  </span>{' '}
+                  ({activeOption?.intervalLabel.toLowerCase()}).
+                  {cycle.nextPaydayDate && (
+                    <>
+                      {' '}Next expected pay day:{' '}
+                      <span className="font-mono text-gold-bright tabular-nums">
+                        {formatShortDate(cycle.nextPaydayDate)}
+                      </span>
+                      .
+                    </>
+                  )}
+                </>
+              ) : (
+                <span className="text-gold-bright">
+                  Required: select how often household pay days occur before recording pay days or ad-hoc income.
+                </span>
+              )}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <DualCurrencyInput
-              id="incTotal"
-              label="Income"
-              canonicalUnit="nzd"
-              min={0}
-              step={0.01}
-              required
-              compact
-              value={incTotal}
-              onChange={setIncTotal}
-              placeholder="5000"
-            />
-            <DualCurrencyInput
-              id="capex"
-              label="CAPEX"
-              canonicalUnit="nzd"
-              min={0}
-              step={0.01}
-              required
-              compact
-              value={capex}
-              onChange={setCapex}
-              placeholder="800"
-            />
-            <DualCurrencyInput
-              id="opex"
-              label="OPEX"
-              canonicalUnit="nzd"
-              min={0}
-              step={0.01}
-              required
-              compact
-              value={opex}
-              onChange={setOpex}
-              placeholder="3600"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="depNote" className="block text-xs text-stone mb-1">
-              Note (optional)
-            </label>
-            <input
-              id="depNote"
-              type="text"
-              maxLength={SCHEMA_LIMITS.NOTE_MAX}
-              value={depNote}
-              onChange={(e) => setDepNote(e.target.value)}
-              placeholder="e.g. Fortnightly pay cycle"
-              className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory placeholder:text-stone-dim"
-            />
-          </div>
-
-          <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line">
-            <span
-              className={`font-mono text-sm tabular-nums ${
-                leftCents < 0 ? 'text-terracotta' : 'text-gold-bright'
-              }`}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+            <div
+              role="radiogroup"
+              aria-label="Payday frequency"
+              className="grid grid-cols-3 gap-1 p-1 bg-obsidian border border-line-strong rounded-lg"
             >
-              Left over for pool: <CurrencyValue cents={leftCents} />
-            </span>
-            <button
-              type="submit"
-              disabled={depBusy || leftCents < 0}
-              className="px-5 py-2.5 bg-gold text-obsidian text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {depBusy ? 'Recording…' : 'Record deposit'}
-            </button>
-          </div>
-        </form>
+              {PAYDAY_FREQUENCY_OPTIONS.map((opt) => {
+                const active = selectedFreq === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setSelectedFreq(opt.value)}
+                    className={`px-3 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-gold text-obsidian font-semibold'
+                        : 'text-stone hover:text-ivory'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
 
+            {(freqChanged || !hasFrequency) && (
+              <button
+                type="button"
+                disabled={freqBusy || !selectedFreq}
+                onClick={handleSaveFrequency}
+                className="px-4 py-2.5 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {freqBusy
+                  ? 'Saving…'
+                  : hasFrequency
+                  ? 'Update schedule'
+                  : 'Confirm frequency'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Active Cycle Funding Breakdown */}
+        {hasFrequency && (
+          <div className="mt-5 pt-4 border-t border-line grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div>
+              <p className="text-stone-dim">Scheduled pay days (this cycle)</p>
+              <p className="font-mono text-sm text-ivory tabular-nums mt-0.5">
+                <CurrencyValue cents={cycle.paydayTotalCents} prefer="nzd" />
+                <span className="text-stone-dim ml-1.5">
+                  ({cycle.cycleDeposits.length})
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-stone-dim">Ad-hoc income (this cycle)</p>
+              <p className="font-mono text-sm text-sage tabular-nums mt-0.5">
+                <CurrencyValue cents={cycle.adhocTotalCents} prefix={cycle.adhocTotalCents > 0 ? '+' : ''} prefer="nzd" />
+                <span className="text-stone-dim ml-1.5">
+                  ({cycle.cycleAdhoc.length})
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-stone-dim">
+                Total funded {cycleStartDate ? `since ${formatShortDate(cycleStartDate)}` : '(all-time open cycle)'}
+              </p>
+              <p className="font-mono text-sm text-gold-bright tabular-nums mt-0.5">
+                <CurrencyValue cents={cycle.totalAddedCents} prefer="nzd" />
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        {/* Left column: Pay Day Deposit + Ad-hoc Income */}
         <div className="space-y-6">
+          {/* Scheduled Pay Day Deposit */}
+          <form
+            onSubmit={handleDeposit}
+            className={`border border-line bg-panel rounded-xl p-6 space-y-4 ${
+              !hasFrequency ? 'opacity-70' : ''
+            }`}
+          >
+            <div>
+              <div className="flex items-baseline justify-between gap-2 mb-1">
+                <h2 className="font-serif text-2xl text-gold-bright">Record pay day</h2>
+                {hasFrequency && (
+                  <span className="text-xs font-mono text-stone-dim">
+                    {activeOption?.label}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-stone">
+                Combined household income minus mandatory CAPEX and OPEX funds the reward pool.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <DualCurrencyInput
+                id="incTotal"
+                label="Income"
+                canonicalUnit="nzd"
+                min={0}
+                step={0.01}
+                required
+                compact
+                value={incTotal}
+                onChange={setIncTotal}
+                placeholder="5000"
+              />
+              <DualCurrencyInput
+                id="capex"
+                label="CAPEX"
+                canonicalUnit="nzd"
+                min={0}
+                step={0.01}
+                required
+                compact
+                value={capex}
+                onChange={setCapex}
+                placeholder="800"
+              />
+              <DualCurrencyInput
+                id="opex"
+                label="OPEX"
+                canonicalUnit="nzd"
+                min={0}
+                step={0.01}
+                required
+                compact
+                value={opex}
+                onChange={setOpex}
+                placeholder="3600"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="depDate" className="block text-xs text-stone mb-1">
+                  Pay date
+                </label>
+                <input
+                  id="depDate"
+                  type="date"
+                  required
+                  min={safeCycleMinDate}
+                  max={today}
+                  value={depDate}
+                  onChange={(e) => setDepDate(e.target.value)}
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="depNote" className="block text-xs text-stone mb-1">
+                  Note (optional)
+                </label>
+                <input
+                  id="depNote"
+                  type="text"
+                  maxLength={SCHEMA_LIMITS.NOTE_MAX}
+                  value={depNote}
+                  onChange={(e) => setDepNote(e.target.value)}
+                  placeholder={activeOption?.placeholder || 'e.g. Regular pay cycle'}
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory placeholder:text-stone-dim"
+                />
+              </div>
+            </div>
+
+            {!hasFrequency && (
+              <p className="text-xs text-gold">
+                Confirm your payday frequency above to enable recording pay days.
+              </p>
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line">
+              <span
+                className={`font-mono text-sm tabular-nums ${
+                  leftCents < 0 ? 'text-terracotta' : 'text-gold-bright'
+                }`}
+              >
+                Left over for pool: <CurrencyValue cents={leftCents} />
+              </span>
+              <button
+                type="submit"
+                disabled={!hasFrequency || depBusy || leftCents < 0 || depDateOutOfRange}
+                className="px-5 py-2.5 bg-gold text-obsidian text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {depBusy ? 'Recording…' : 'Record deposit'}
+              </button>
+            </div>
+          </form>
+
+          {/* Ad-hoc Income within Current Pay Cycle */}
+          <form
+            onSubmit={handleAdhocSubmit}
+            className={`border border-line bg-panel rounded-xl p-6 space-y-4 ${
+              !hasFrequency ? 'opacity-70' : ''
+            }`}
+          >
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <PlusCircle className="w-4 h-4 text-sage shrink-0" />
+                <h2 className="font-serif text-2xl text-gold-bright">Add ad-hoc income</h2>
+              </div>
+              <p className="text-sm text-stone">
+                Record unexpected or one-off income within the current pay cycle (bonus, side gig, tax refund, marketplace sale).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <DualCurrencyInput
+                id="adhocGross"
+                label="Amount received"
+                canonicalUnit="nzd"
+                min={0.01}
+                step={0.01}
+                required
+                compact
+                value={adhocGross}
+                onChange={setAdhocGross}
+                placeholder="150"
+              />
+              <div>
+                <label htmlFor="adhocDate" className="block text-xs text-stone mb-1">
+                  Date received
+                </label>
+                <input
+                  id="adhocDate"
+                  type="date"
+                  required
+                  min={safeCycleMinDate}
+                  max={today}
+                  value={adhocDate}
+                  onChange={(e) => setAdhocDate(e.target.value)}
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
+                />
+                <p className="text-[11px] text-stone-dim mt-1">
+                  {cycleStartDate
+                    ? `Current cycle: ${formatShortDate(cycleStartDate)} – today`
+                    : 'Must be on or before today'}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="adhocNote" className="block text-xs text-stone mb-1">
+                Source / description
+              </label>
+              <input
+                id="adhocNote"
+                type="text"
+                required
+                maxLength={SCHEMA_LIMITS.NOTE_MAX}
+                value={adhocNote}
+                onChange={(e) => setAdhocNote(e.target.value)}
+                placeholder="e.g. Side gig, tax refund, or sold household item"
+                className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory placeholder:text-stone-dim"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdhocDeduction((prev) => {
+                    if (prev) setAdhocDeduction('');
+                    return !prev;
+                  });
+                }}
+                className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer"
+              >
+                {showAdhocDeduction
+                  ? 'Remove costs / set-aside deduction'
+                  : '+ Deduct associated costs or set-aside (optional)'}
+              </button>
+              {showAdhocDeduction && (
+                <div className="max-w-xs pt-1">
+                  <DualCurrencyInput
+                    id="adhocDeduction"
+                    label="Costs / set-aside"
+                    canonicalUnit="nzd"
+                    min={0}
+                    step={0.01}
+                    compact
+                    value={adhocDeduction}
+                    onChange={setAdhocDeduction}
+                    placeholder="25"
+                  />
+                </div>
+              )}
+            </div>
+
+            {!hasFrequency && (
+              <p className="text-xs text-gold">
+                Confirm your payday frequency above before adding ad-hoc income.
+              </p>
+            )}
+            {hasFrequency && adhocGrossCents > 0 && adhocNetCents <= 0 && (
+              <p className="text-xs text-terracotta">
+                Costs / set-aside cannot equal or exceed the amount received.
+              </p>
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line">
+              <span
+                className={`font-mono text-sm tabular-nums ${
+                  adhocGrossCents > 0 && adhocNetCents <= 0
+                    ? 'text-terracotta'
+                    : 'text-sage'
+                }`}
+              >
+                Added to pool: <CurrencyValue cents={Math.max(0, adhocNetCents)} prefix={adhocNetCents > 0 ? '+' : ''} />
+              </span>
+              <button
+                type="submit"
+                disabled={
+                  !hasFrequency ||
+                  adhocBusy ||
+                  adhocNetCents <= 0 ||
+                  !adhocNote.trim() ||
+                  adhocDateOutOfRange
+                }
+                className="px-5 py-2.5 bg-panel-elevated border border-sage/50 text-sage text-sm font-semibold rounded-lg hover:bg-sage hover:text-obsidian transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {adhocBusy ? 'Adding…' : 'Add ad-hoc income'}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* Right column: Current Cycle Inflows + Close Cycle + Vault Withdrawal */}
+        <div className="space-y-6">
+          {/* Current Cycle Income Entries */}
+          <section className="border border-line bg-panel rounded-xl p-6 space-y-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-2xl text-gold-bright">Current cycle inflows</h2>
+                <p className="text-xs text-stone mt-0.5">
+                  {cycleStartDate
+                    ? `Since last cycle close (${formatShortDate(cycleStartDate)})`
+                    : 'All pay day and ad-hoc deposits in the open cycle'}
+                </p>
+              </div>
+              <span className="font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
+                <CurrencyValue cents={cycle.totalAddedCents} prefer="nzd" />
+              </span>
+            </div>
+
+            {cycleEntries.length === 0 ? (
+              <p className="text-sm text-stone-dim py-3 border-t border-line">
+                No pay day or ad-hoc income recorded in this cycle yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-line border-t border-line max-h-72 overflow-y-auto">
+                {cycleEntries.map((tx) => {
+                  const isAdhoc = tx.type === 'adhoc';
+                  return (
+                    <li
+                      key={tx.id}
+                      className="py-3 flex items-start justify-between gap-3 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-ivory font-medium truncate">
+                          {isAdhoc ? 'Ad-hoc income' : 'Pay day deposit'}
+                        </p>
+                        <p className="text-xs text-stone mt-0.5 break-words">
+                          {tx.note || 'Pool funding deposit'}
+                        </p>
+                        <p className="text-[11px] text-stone-dim font-mono tabular-nums mt-0.5">
+                          {formatShortDate(tx.date)}
+                          {isAdhoc && tx.opex > 0 && (
+                            <>
+                              {' · '}Gross <CurrencyValue cents={tx.incTotal} prefer="nzd" /> −{' '}
+                              <CurrencyValue cents={tx.opex} prefer="nzd" /> costs
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <span
+                        className={`font-mono text-xs tabular-nums whitespace-nowrap shrink-0 mt-0.5 ${
+                          isAdhoc ? 'text-sage' : 'text-gold-bright'
+                        }`}
+                      >
+                        <CurrencyValue cents={tx.leftCents} prefix="+" prefer="nzd" />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
           {/* Close Cycle */}
           <form
             onSubmit={handleCloseCycle}
@@ -258,8 +770,8 @@ export function TreasuryView({
                 <span className="font-mono text-gold-bright tabular-nums">
                   <CurrencyValue cents={economy.sweepableCents} />
                 </span>
-                ) to the savings vault and resets the cycle redeemed counter. Wallet tokens and the
-                dollars backing them carry over safely.
+                ) to the savings vault and resets the cycle redeemed counter. Both scheduled pay days
+                and ad-hoc income in this cycle are included automatically.
               </p>
             </div>
             <input

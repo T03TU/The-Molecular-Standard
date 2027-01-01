@@ -406,7 +406,7 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
                       textAnchor="end"
                       style={{ fill: 'var(--color-stone-dim)' }}
                       fontSize="10"
-                      fontFamily="'JetBrains Mono', monospace"
+                      fontFamily="var(--font-mono)"
                     >
                       ${(valCents / 100).toFixed(0)}
                     </text>
@@ -425,7 +425,7 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
                     textAnchor="middle"
                     style={{ fill: 'var(--color-stone-dim)' }}
                     fontSize="10"
-                    fontFamily="'JetBrains Mono', monospace"
+                    fontFamily="var(--font-mono)"
                   >
                     {tick === 0 ? '0' : `${tick / 1000}k`}
                   </text>
@@ -447,7 +447,7 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
                 y={PAD_T + 12}
                 style={{ fill: 'var(--color-gold)' }}
                 fontSize="10"
-                fontFamily="'Plus Jakarta Sans', sans-serif"
+                fontFamily="var(--font-sans)"
               >
                 Target
               </text>

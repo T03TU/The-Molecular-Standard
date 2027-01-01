@@ -165,7 +165,7 @@ service cloud.firestore {
 
     function isValidHousehold(d, householdId) {
       return d.keys().hasAll(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'iconType', 'iconPreset', 'iconData', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'paydayFrequency', 'iconType', 'iconPreset', 'iconData', 'createdAt', 'updatedAt'])
         && d.id == householdId
         && isValidId(d.id)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
@@ -175,6 +175,7 @@ service cloud.firestore {
         && d.feeCash is number && d.feeCash >= 0 && d.feeCash <= 50
         && d.feeXfer is number && d.feeXfer >= 0 && d.feeXfer <= 50
         && d.sweep is number && d.sweep >= 0 && d.sweep <= 100
+        && (!('paydayFrequency' in d) || d.paydayFrequency in ['weekly', 'fortnightly', 'monthly'])
         && (!('iconType' in d) || d.iconType in ['default', 'preset', 'custom'])
         && (!('iconPreset' in d) || (d.iconPreset is string && d.iconPreset.size() <= 32))
         && (!('iconData' in d) || (d.iconData is string && d.iconData.size() <= 80000))
@@ -282,7 +283,7 @@ service cloud.firestore {
         ])
         && d.id == txId
         && isValidId(d.id)
-        && d.type in ['deposit', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule']
+        && d.type in ['deposit', 'adhoc', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule']
         && isValidId(d.by)
         && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 60
         && d.status in ['pending', 'approved', 'rejected', 'cancelled']
@@ -312,6 +313,119 @@ service cloud.firestore {
         && d.createdAt is timestamp
         && d.updatedAt is timestamp
         && (!('decidedAt' in d) || d.decidedAt is timestamp || d.decidedAt == null);
+    }
+
+    function isValidNotificationPrioritySetting(val) {
+      return val in ['critical', 'high', 'normal', 'low', 'disabled'];
+    }
+
+    function isValidNotification(d, uid, notificationId) {
+      return d.keys().hasAll([
+          'id', 'userId', 'householdId', 'householdName', 'category', 'notificationType',
+          'title', 'message', 'referenceId', 'referenceType', 'isRead', 'requiresAction',
+          'actionStatus', 'actionUrl', 'priority', 'actorUid', 'actorName',
+          'amountCents', 'amountPlk', 'prevRateText', 'nextRateText', 'pctChange', 'dueDate',
+          'createdAt', 'readAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'userId', 'householdId', 'householdName', 'category', 'notificationType',
+          'title', 'message', 'referenceId', 'referenceType', 'isRead', 'requiresAction',
+          'actionStatus', 'actionUrl', 'priority', 'actorUid', 'actorName',
+          'amountCents', 'amountPlk', 'prevRateText', 'nextRateText', 'pctChange', 'dueDate',
+          'createdAt', 'readAt', 'updatedAt'
+        ])
+        && d.id == notificationId
+        && isValidId(d.id)
+        && d.userId == uid
+        && isValidId(d.userId)
+        && isValidOptId(d.householdId)
+        && d.householdName is string && d.householdName.size() <= 80
+        && d.category in ['goals', 'treasury', 'approvals', 'exchange_rates', 'claims', 'system']
+        && d.notificationType in [
+          'personal_goal_reminder', 'shared_goal_reminder', 'goal_approval_needed', 'goal_status_update',
+          'payday_reminder', 'treasury_income', 'transaction_approval', 'task_approval',
+          'transaction_status_update', 'exchange_rate_update', 'new_claim', 'claim_status_update', 'system'
+        ]
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 120
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 400
+        && isValidOptId(d.referenceId)
+        && d.referenceType in ['goal', 'transaction', 'claim', 'household', 'exchange_rate', 'system']
+        && d.isRead is bool
+        && d.requiresAction is bool
+        && d.actionStatus in ['none', 'pending', 'approved', 'rejected', 'cancelled', 'dismissed']
+        && d.actionUrl in ['dashboard', 'goals', 'earn', 'redeem', 'ledger', 'treasury', 'settings', 'guide', 'notifications']
+        && d.priority in ['critical', 'high', 'normal', 'low']
+        && isValidOptId(d.actorUid)
+        && d.actorName is string && d.actorName.size() <= 60
+        && d.amountCents is number && d.amountCents >= -1000000000 && d.amountCents <= 1000000000
+        && d.amountPlk is number && d.amountPlk >= -1000000000 && d.amountPlk <= 1000000000
+        && d.prevRateText is string && d.prevRateText.size() <= 32
+        && d.nextRateText is string && d.nextRateText.size() <= 32
+        && d.pctChange is number && d.pctChange >= -100000 && d.pctChange <= 100000
+        && (d.dueDate == '' || isValidDateStr(d.dueDate))
+        && d.createdAt is timestamp
+        && (d.readAt == null || d.readAt is timestamp)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPreferences(d) {
+      return d.keys().hasAll([
+          'categoryPriorities', 'channels', 'goalReminderDays',
+          'paydayReminderDays', 'customPaydayDays', 'exchangeRate', 'centre', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'categoryPriorities', 'channels', 'goalReminderDays',
+          'paydayReminderDays', 'customPaydayDays', 'exchangeRate', 'centre', 'updatedAt'
+        ])
+        && d.categoryPriorities is map
+        && d.categoryPriorities.keys().hasAll([
+          'personalGoalReminder', 'sharedGoalReminder', 'paydayReminder',
+          'treasuryIncome', 'transactionApproval', 'taskApproval',
+          'exchangeRateUpdate', 'newClaim', 'claimStatusUpdate'
+        ])
+        && d.categoryPriorities.keys().hasOnly([
+          'personalGoalReminder', 'sharedGoalReminder', 'paydayReminder',
+          'treasuryIncome', 'transactionApproval', 'taskApproval',
+          'exchangeRateUpdate', 'newClaim', 'claimStatusUpdate'
+        ])
+        && isValidNotificationPrioritySetting(d.categoryPriorities.personalGoalReminder)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.sharedGoalReminder)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.paydayReminder)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.treasuryIncome)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.transactionApproval)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.taskApproval)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.exchangeRateUpdate)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.newClaim)
+        && isValidNotificationPrioritySetting(d.categoryPriorities.claimStatusUpdate)
+        && d.channels is map
+        && d.channels.keys().hasAll(['inApp', 'push', 'email'])
+        && d.channels.keys().hasOnly(['inApp', 'push', 'email'])
+        && d.channels.inApp is bool
+        && d.channels.push is bool
+        && d.channels.email is bool
+        && d.goalReminderDays is list
+        && d.goalReminderDays.size() <= 4
+        && (d.goalReminderDays.size() == 0 || d.goalReminderDays[0] is number)
+        && d.goalReminderDays.hasOnly([0, 1, 3, 7])
+        && d.paydayReminderDays is number && d.paydayReminderDays >= 0 && d.paydayReminderDays <= 14
+        && d.customPaydayDays is number && d.customPaydayDays >= 0 && d.customPaydayDays <= 90
+        && d.exchangeRate is map
+        && d.exchangeRate.keys().hasAll(['enabledPairs', 'thresholdPct', 'direction'])
+        && d.exchangeRate.keys().hasOnly(['enabledPairs', 'thresholdPct', 'direction'])
+        && d.exchangeRate.enabledPairs is list
+        && d.exchangeRate.enabledPairs.size() <= 2
+        && (d.exchangeRate.enabledPairs.size() == 0 || d.exchangeRate.enabledPairs[0] is string)
+        && d.exchangeRate.enabledPairs.hasOnly(['QRK/NZD', 'NCL/NZD'])
+        && d.exchangeRate.thresholdPct is number && d.exchangeRate.thresholdPct >= 0.1 && d.exchangeRate.thresholdPct <= 50
+        && d.exchangeRate.direction in ['both', 'increase', 'decrease']
+        && d.centre is map
+        && d.centre.keys().hasAll(['sortBy', 'prioritiseImportant', 'groupLowPriority', 'separateCriticalHigh'])
+        && d.centre.keys().hasOnly(['sortBy', 'prioritiseImportant', 'groupLowPriority', 'separateCriticalHigh'])
+        && d.centre.sortBy in ['priority', 'chronological']
+        && d.centre.prioritiseImportant is bool
+        && d.centre.groupLowPriority is bool
+        && d.centre.separateCriticalHigh is bool
+        && d.updatedAt is timestamp;
     }
 
     // ------------------------------------------------------------------
@@ -356,6 +470,75 @@ service cloud.firestore {
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time;
         allow delete: if isSignedIn() && isValidId(uid) && isValidId(householdId) && request.auth.uid == uid;
+      }
+
+      // Private user notification inbox (only owner can read/list/update/delete; same-household members can deliver event notifications)
+      match /notifications/{notificationId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isVerified()
+          && isValidId(uid)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), uid, notificationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().isRead == false
+          && incoming().readAt == null
+          && (
+            request.auth.uid == uid ||
+            (
+              isValidId(incoming().householdId)
+              && incoming().actorUid == request.auth.uid
+              && exists(memberPath(incoming().householdId, request.auth.uid))
+              && exists(memberPath(incoming().householdId, uid))
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(uid)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), uid, notificationId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().householdId == existing().householdId
+          && incoming().category == existing().category
+          && incoming().notificationType == existing().notificationType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              request.auth.uid == uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt', 'actionStatus', 'updatedAt'])
+            ) ||
+            (
+              isValidId(existing().householdId)
+              && exists(memberPath(existing().householdId, uid))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['actionStatus', 'updatedAt'])
+              && existing().actionStatus == 'pending'
+              && (
+                (isHouseholdAdmin(existing().householdId) && incoming().actionStatus in ['approved', 'rejected']) ||
+                (existing().actorUid == request.auth.uid && incoming().actionStatus == 'cancelled')
+              )
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(notificationId) && request.auth.uid == uid;
+      }
+
+      // Private per-user notification preferences
+      match /settings/{settingId} {
+        allow get: if isSignedIn() && isValidId(uid) && settingId == 'notifications' && request.auth.uid == uid;
+        allow list: if false;
+        allow create: if isVerified()
+          && isValidId(uid)
+          && settingId == 'notifications'
+          && request.auth.uid == uid
+          && isValidNotificationPreferences(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(uid)
+          && settingId == 'notifications'
+          && request.auth.uid == uid
+          && isValidNotificationPreferences(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && isValidId(uid) && settingId == 'notifications' && request.auth.uid == uid;
       }
     }
 
@@ -415,7 +598,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'target', 'feeCash', 'feeXfer', 'sweep', 'iconType', 'iconPreset', 'iconData', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'target', 'feeCash', 'feeXfer', 'sweep', 'paydayFrequency', 'iconType', 'iconPreset', 'iconData', 'updatedAt'])
         && isHouseholdAdmin(householdId);
       allow delete: if false;
 
@@ -630,6 +813,18 @@ service cloud.firestore {
               && incoming().status in ['pending', 'approved']
               && (
                 incoming().type in ['deposit', 'close', 'vault', 'rule'] ||
+                (
+                  incoming().type == 'adhoc'
+                  && incoming().amt == 0
+                  && incoming().feePlk == 0
+                  && incoming().netCents == 0
+                  && incoming().feeCents == 0
+                  && incoming().sweptCents == 0
+                  && incoming().vaultCents == 0
+                  && incoming().leftCents > 0
+                  && incoming().incTotal == incoming().leftCents + incoming().capex + incoming().opex
+                  && incoming().note.size() >= 1
+                ) ||
                 (
                   incoming().type == 'earn'
                   && isValidId(incoming().taskId)

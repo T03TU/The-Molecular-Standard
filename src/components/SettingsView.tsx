@@ -21,6 +21,7 @@ import {
   updateMemberRole,
 } from '../lib/householdService';
 import type { CustomThemeDefinition, ThemeId } from '../lib/theme';
+import { findFontOption, type FontPreference } from '../lib/fonts';
 import {
   PERMISSION_MATRIX,
   ROLE_LABELS,
@@ -42,6 +43,7 @@ import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AppLockSettingsCard } from './AppLockSettingsCard';
 import { ThemeStudio } from './ThemeStudio';
+import { FontStudio } from './FontStudio';
 
 interface SettingsViewProps {
   user: User;
@@ -52,9 +54,11 @@ interface SettingsViewProps {
   rewards: HouseholdReward[];
   theme: ThemeId;
   customThemes: CustomThemeDefinition[];
+  fontPref: FontPreference;
   initialTab?: SettingsTab;
   onThemeChange: (next: ThemeId, overrideList?: CustomThemeDefinition[]) => void;
   onCustomThemesChange: (next: CustomThemeDefinition[]) => void;
+  onFontChange: (next: FontPreference) => void;
   onLeftHousehold: () => void;
   onLockNow: () => void;
   onLockConfigChanged: () => void;
@@ -79,9 +83,11 @@ export function SettingsView({
   rewards,
   theme,
   customThemes,
+  fontPref,
   initialTab,
   onThemeChange,
   onCustomThemesChange,
+  onFontChange,
   onLeftHousehold,
   onLockNow,
   onLockConfigChanged,
@@ -408,7 +414,7 @@ export function SettingsView({
           {([
             ['household', 'Household'],
             ['profile', 'Profile'],
-            ['appearance', 'Theme'],
+            ['appearance', 'Theme & Font'],
             ['members', 'Members'],
           ] as Array<[SettingsTab, string]>).map(([val, label]) => (
             <button
@@ -829,6 +835,23 @@ export function SettingsView({
               </ul>
             </div>
 
+            <div className="border-t border-line pt-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ivory">Font style</p>
+                <p className="text-[11px] text-stone-dim truncate">
+                  {findFontOption('display', fontPref.display).name} ·{' '}
+                  {findFontOption('body', fontPref.body).name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('appearance')}
+                className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Change font
+              </button>
+            </div>
+
             <AppLockSettingsCard
               uid={user.uid}
               displayName={myName || currentMember.displayName}
@@ -840,15 +863,22 @@ export function SettingsView({
         </div>
       )}
 
-      {/* APPLICATION THEME */}
+      {/* APPLICATION THEME & FONT */}
       {tab === 'appearance' && (
-        <ThemeStudio
-          theme={theme}
-          customThemes={customThemes}
-          onThemeChange={onThemeChange}
-          onCustomThemesChange={onCustomThemesChange}
-          notify={notify}
-        />
+        <div className="space-y-10">
+          <ThemeStudio
+            theme={theme}
+            customThemes={customThemes}
+            onThemeChange={onThemeChange}
+            onCustomThemesChange={onCustomThemesChange}
+            notify={notify}
+          />
+          <FontStudio
+            fontPref={fontPref}
+            onFontChange={onFontChange}
+            notify={notify}
+          />
+        </div>
       )}
 
       {/* MEMBERS & RBAC */}

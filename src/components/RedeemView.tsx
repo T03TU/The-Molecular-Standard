@@ -89,7 +89,8 @@ export function RedeemView({
         household.id,
         currentMember,
         selectedReward,
-        rewardNote
+        rewardNote,
+        { household, members }
       );
       notify(`Redemption requested for "${selectedReward.title}".`, 'sage');
       setSelectedReward(null);
@@ -117,7 +118,10 @@ export function RedeemView({
     }
     setBusy(true);
     try {
-      await submitCashoutRequest(household.id, currentMember, cashAmtPlk, cashNote);
+      await submitCashoutRequest(household.id, currentMember, cashAmtPlk, cashNote, {
+        household,
+        members,
+      });
       notify('Cash-out requested. Rate will lock on Admin approval.', 'sage');
       setCashQrk('');
       setCashNote('');
@@ -151,7 +155,8 @@ export function RedeemView({
         recipient,
         xferAmtPlk,
         household.feeXfer,
-        xferTerms
+        xferTerms,
+        { household, members }
       );
       notify(`Transfer offered to ${recipient.displayName}. Waiting for approval.`, 'sage');
       setXferQrk('');
