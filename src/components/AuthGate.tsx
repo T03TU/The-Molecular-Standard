@@ -5,6 +5,7 @@ import { DEFAULT_TARGET_QRK } from '../lib/economy';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { createHousehold, joinHouseholdByCode } from '../lib/householdService';
 import { SCHEMA_LIMITS } from '../types';
+import { HouseholdTargetPlanner } from './HouseholdTargetPlanner';
 
 interface AuthGateProps {
   user: User | null;
@@ -288,23 +289,22 @@ export function AuthGate({
 
           {mode === 'create' ? (
             <form onSubmit={handleCreate} className="space-y-5">
-              <div>
-                <label htmlFor="hhName" className="block text-xs text-stone mb-1.5">
-                  Household name
-                </label>
-                <input
-                  id="hhName"
-                  type="text"
-                  required
-                  maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
-                  value={householdName}
-                  onChange={(e) => setHouseholdName(e.target.value)}
-                  placeholder="e.g. Home Treasury"
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
-                />
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="hhName" className="block text-xs text-stone mb-1.5">
+                    Household name
+                  </label>
+                  <input
+                    id="hhName"
+                    type="text"
+                    required
+                    maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
+                    value={householdName}
+                    onChange={(e) => setHouseholdName(e.target.value)}
+                    placeholder="e.g. Home Treasury"
+                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
+                  />
+                </div>
                 <div>
                   <label htmlFor="adminName" className="block text-xs text-stone mb-1.5">
                     Your display name
@@ -320,23 +320,13 @@ export function AuthGate({
                     className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
                   />
                 </div>
-                <div>
-                  <label htmlFor="hhTarget" className="block text-xs text-stone mb-1.5">
-                    Cycle target (QRK)
-                  </label>
-                  <input
-                    id="hhTarget"
-                    type="number"
-                    min={100}
-                    max={10000000}
-                    step={100}
-                    required
-                    value={targetQrk}
-                    onChange={(e) => setTargetQrk(e.target.value)}
-                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm font-mono tabular-nums text-ivory"
-                  />
-                </div>
               </div>
+
+              <HouseholdTargetPlanner
+                idPrefix="auth"
+                targetQrk={targetQrk}
+                onTargetQrkChange={setTargetQrk}
+              />
 
               <p className="text-xs text-stone-dim leading-relaxed">
                 Starts with 8 default habits, 4 sample rewards, 5% cash-out fee, 2% transfer burn

@@ -11,6 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { DEFAULT_TARGET_QRK } from '../lib/economy';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { createHousehold, joinHouseholdByCode } from '../lib/householdService';
 import { ROLE_LABELS } from '../lib/rbac';
@@ -18,6 +19,7 @@ import type { HouseholdSummary } from '../types';
 import { SCHEMA_LIMITS } from '../types';
 import { Emblem } from './AuthGate';
 import { HouseholdIcon } from './HouseholdIcon';
+import { HouseholdTargetPlanner } from './HouseholdTargetPlanner';
 
 interface HouseholdPickerProps {
   user: User;
@@ -46,7 +48,7 @@ export function HouseholdPicker({
 }: HouseholdPickerProps) {
   const [modalMode, setModalMode] = useState<ModalMode>(null);
   const [hhName, setHhName] = useState('');
-  const [targetQrk, setTargetQrk] = useState('1000');
+  const [targetQrk, setTargetQrk] = useState(String(DEFAULT_TARGET_QRK));
   const [inviteCode, setInviteCode] = useState('');
   const [displayName, setDisplayName] = useState(
     user.displayName || user.email?.split('@')[0] || ''
@@ -70,7 +72,12 @@ export function HouseholdPicker({
     if (!hhName.trim()) return;
     setBusy(true);
     try {
-      const id = await createHousehold(user, hhName, Number(targetQrk) || 1000, displayName);
+      const id = await createHousehold(
+        user,
+        hhName,
+        Number(targetQrk) || DEFAULT_TARGET_QRK,
+        displayName
+      );
       notify('Household created.', 'sage');
       setModalMode(null);
       setHhName('');
@@ -269,7 +276,9 @@ export function HouseholdPicker({
             role="dialog"
             aria-modal="true"
             aria-labelledby="hh-modal-title"
-            className="w-full sm:max-w-md bg-panel border border-line rounded-t-2xl sm:rounded-2xl p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-5 shadow-2xl"
+            className={`w-full ${
+              modalMode === 'create' ? 'sm:max-w-lg' : 'sm:max-w-md'
+            } max-h-[90dvh] overflow-y-auto bg-panel border border-line rounded-t-2xl sm:rounded-2xl p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-5 shadow-2xl`}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -294,50 +303,43 @@ export function HouseholdPicker({
 
             {modalMode === 'create' ? (
               <form onSubmit={handleCreate} className="space-y-4">
-                <div>
-                  <label htmlFor="pickerHhName" className="block text-xs text-stone mb-1.5">
-                    Household name
-                  </label>
-                  <input
-                    id="pickerHhName"
-                    type="text"
-                    required
-                    maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
-                    value={hhName}
-                    onChange={(e) => setHhName(e.target.value)}
-                    placeholder="e.g. Auckland Home"
-                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="pickerHhName" className="block text-xs text-stone mb-1.5">
+                      Household name
+                    </label>
+                    <input
+                      id="pickerHhName"
+                      type="text"
+                      required
+                      maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
+                      value={hhName}
+                      onChange={(e) => setHhName(e.target.value)}
+                      placeholder="e.g. Auckland Home"
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory placeholder:text-stone-dim"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pickerDisplayName" className="block text-xs text-stone mb-1.5">
+                      Your display name
+                    </label>
+                    <input
+                      id="pickerDisplayName"
+                      type="text"
+                      required
+                      maxLength={SCHEMA_LIMITS.DISPLAY_NAME_MAX}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="pickerDisplayName" className="block text-xs text-stone mb-1.5">
-                    Your display name
-                  </label>
-                  <input
-                    id="pickerDisplayName"
-                    type="text"
-                    required
-                    maxLength={SCHEMA_LIMITS.DISPLAY_NAME_MAX}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pickerTarget" className="block text-xs text-stone mb-1.5">
-                    Fortnightly cycle target (QRK)
-                  </label>
-                  <input
-                    id="pickerTarget"
-                    type="number"
-                    required
-                    min={100}
-                    max={10000000}
-                    value={targetQrk}
-                    onChange={(e) => setTargetQrk(e.target.value)}
-                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm font-mono tabular-nums text-ivory"
-                  />
-                </div>
+                <HouseholdTargetPlanner
+                  idPrefix="picker"
+                  targetQrk={targetQrk}
+                  onTargetQrkChange={setTargetQrk}
+                  compact
+                />
                 <div className="flex items-center gap-2 pt-2">
                   <button
                     type="button"
