@@ -1,7 +1,9 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Check, Copy, Eye, EyeOff, ImagePlus, RefreshCw, Shield, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
-import { MEMBER_COLORS, PLK_PER_QRK, formatNzd, formatQrk, shrinkProofImage } from '../lib/economy';
+import { MEMBER_COLORS, PLK_PER_QRK, shrinkProofImage } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
+import { DualCurrencyInput } from './DualCurrencyInput';
 import { maskEmail } from '../lib/crypto';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
@@ -1024,21 +1026,17 @@ export function SettingsView({
         >
           <h2 className="font-serif text-2xl text-gold-bright">Economy rules</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="rTarget" className="block text-xs text-stone mb-1.5">
-                Cycle target (QRK)
-              </label>
-              <input
-                id="rTarget"
-                type="number"
-                min={100}
-                max={10000000}
-                required
-                value={targetQrk}
-                onChange={(e) => setTargetQrk(e.target.value)}
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm font-mono tabular-nums text-ivory"
-              />
-            </div>
+            <DualCurrencyInput
+              id="rTarget"
+              label="Cycle target"
+              canonicalUnit="qrk"
+              min={100}
+              max={10000000}
+              step={1}
+              required
+              value={targetQrk}
+              onChange={setTargetQrk}
+            />
             <div>
               <label htmlFor="rSweep" className="block text-xs text-stone mb-1.5">
                 Sweep to vault (%)
@@ -1119,21 +1117,19 @@ export function SettingsView({
                 className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="tQrk" className="block text-xs text-stone mb-1">Reward (QRK)</label>
-                <input
-                  id="tQrk"
-                  type="number"
-                  min={1}
-                  max={1000000}
-                  step={1}
-                  required
-                  value={tQrk}
-                  onChange={(e) => setTQrk(e.target.value)}
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <DualCurrencyInput
+                id="tQrk"
+                label="Task reward"
+                canonicalUnit="qrk"
+                min={0.01}
+                max={1000000}
+                step={1}
+                required
+                compact
+                value={tQrk}
+                onChange={setTQrk}
+              />
               <div>
                 <label htmlFor="tLimit" className="block text-xs text-stone mb-1">Frequency</label>
                 <select
@@ -1210,7 +1206,7 @@ export function SettingsView({
                       </p>
                     </td>
                     <td className="py-3 px-4 text-right font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
-                      {formatQrk(t.amt)}
+                      <CurrencyValue plk={t.amt} />
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-3">
@@ -1286,32 +1282,29 @@ export function SettingsView({
                 className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory resize-none"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="rwCost" className="block text-xs text-stone mb-1">Cost (QRK)</label>
-                <input
-                  id="rwCost"
-                  type="number"
-                  min={1}
-                  max={1000000}
-                  required
-                  value={rCost}
-                  onChange={(e) => setRCost(e.target.value)}
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-                />
-              </div>
-              <div>
-                <label htmlFor="rwCash" className="block text-xs text-stone mb-1">Pool NZD (optional)</label>
-                <input
-                  id="rwCash"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={rCash}
-                  onChange={(e) => setRCash(e.target.value)}
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <DualCurrencyInput
+                id="rwCost"
+                label="Reward cost"
+                canonicalUnit="qrk"
+                min={0.01}
+                max={1000000}
+                step={1}
+                required
+                compact
+                value={rCost}
+                onChange={setRCost}
+              />
+              <DualCurrencyInput
+                id="rwCash"
+                label="Pool cost (optional)"
+                canonicalUnit="nzd"
+                min={0}
+                step={0.01}
+                compact
+                value={rCash}
+                onChange={setRCash}
+              />
             </div>
             <div>
               <label htmlFor="rwCat" className="block text-xs text-stone mb-1">Category</label>
@@ -1361,11 +1354,18 @@ export function SettingsView({
                       <p className="text-ivory font-medium">{r.title}</p>
                       <p className="text-xs text-stone-dim">
                         {r.category}
-                        {r.cashBackedCents > 0 ? ` · ${formatNzd(r.cashBackedCents)} pool` : ' · Perk'}
+                        {r.cashBackedCents > 0 ? (
+                          <>
+                            {' · '}
+                            <CurrencyValue cents={r.cashBackedCents} /> pool
+                          </>
+                        ) : (
+                          ' · Perk'
+                        )}
                       </p>
                     </td>
                     <td className="py-3 px-4 text-right font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
-                      {formatQrk(r.costPlk)}
+                      <CurrencyValue plk={r.costPlk} />
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-3">

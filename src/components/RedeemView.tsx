@@ -1,11 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import {
+  PLK_PER_NCL,
   PLK_PER_QRK,
-  formatNzd,
-  formatQrk,
   quoteCashout,
 } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
+import { DualCurrencyInput } from './DualCurrencyInput';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
   submitCashoutRequest,
@@ -171,10 +172,14 @@ export function RedeemView({
           </p>
           <h1 className="font-serif text-4xl text-gold-bright">Redeem Tokens</h1>
           <p className="text-sm text-stone mt-1 font-mono tabular-nums">
-            Available balance: ℏ {formatQrk(availablePlk)}
-            {myPendingPlk > 0 ? ` (${formatQrk(myPendingPlk)} reserved in pending)` : ''}
-            {' · '}
-            {formatNzd(Math.floor(availablePlk * economy.rateCentsPerPlk))} est.
+            Available balance: <CurrencyValue plk={availablePlk} prefix="ℏ " />
+            {myPendingPlk > 0 ? (
+              <>
+                {' ('}
+                <CurrencyValue plk={myPendingPlk} />
+                {' reserved in pending)'}
+              </>
+            ) : null}
           </p>
         </div>
 
@@ -220,15 +225,19 @@ export function RedeemView({
                           {reward.title}
                         </h2>
                         <span className="font-mono text-sm text-gold tabular-nums whitespace-nowrap shrink-0">
-                          {formatQrk(reward.costPlk)}
+                          <CurrencyValue plk={reward.costPlk} />
                         </span>
                       </div>
                       <p className="text-xs text-stone-dim">
                         {reward.category}
                         {' · '}
-                        {reward.cashBackedCents > 0
-                          ? `Cash-backed ${formatNzd(reward.cashBackedCents)} from pool`
-                          : 'Household perk (zero pool cash impact)'}
+                        {reward.cashBackedCents > 0 ? (
+                          <>
+                            Cash-backed <CurrencyValue cents={reward.cashBackedCents} /> from pool
+                          </>
+                        ) : (
+                          'Household perk (zero pool cash impact)'
+                        )}
                       </p>
                       <p className="text-sm text-stone leading-relaxed">
                         {reward.description || 'Redeemable household reward.'}
@@ -237,9 +246,13 @@ export function RedeemView({
 
                     <div className="pt-3 border-t border-line flex items-center justify-between gap-3">
                       <span className={`text-xs ${canAfford ? 'text-sage' : 'text-stone-dim'}`}>
-                        {canAfford
-                          ? 'Ready to redeem'
-                          : `Need ${formatQrk(reward.costPlk - availablePlk)} more`}
+                        {canAfford ? (
+                          'Ready to redeem'
+                        ) : (
+                          <>
+                            Need <CurrencyValue plk={reward.costPlk - availablePlk} /> more
+                          </>
+                        )}
                       </span>
                       <button
                         type="button"
@@ -276,22 +289,17 @@ export function RedeemView({
               </p>
             </div>
 
-            <div>
-              <label htmlFor="cashQrk" className="block text-xs text-stone mb-1.5">
-                Tokens to redeem (QRK)
-              </label>
-              <input
-                id="cashQrk"
-                type="number"
-                min={0.01}
-                step={0.01}
-                required
-                value={cashQrk}
-                onChange={(e) => setCashQrk(e.target.value)}
-                placeholder="e.g. 200"
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm font-mono tabular-nums text-ivory"
-              />
-            </div>
+            <DualCurrencyInput
+              id="cashQrk"
+              label="Amount to redeem"
+              canonicalUnit="qrk"
+              min={0.01}
+              step={0.01}
+              required
+              value={cashQrk}
+              onChange={setCashQrk}
+              placeholder="e.g. 200"
+            />
 
             <div>
               <label htmlFor="cashNote" className="block text-xs text-stone mb-1.5">
@@ -324,25 +332,25 @@ export function RedeemView({
               <div className="flex justify-between gap-2 pb-2 border-b border-line/60">
                 <span className="text-stone">Current rate</span>
                 <span className="font-mono tabular-nums text-ivory">
-                  {formatNzd(economy.nclValueCents)} / NCL
+                  <CurrencyValue cents={economy.nclValueCents} plk={PLK_PER_NCL} prefer="nzd" suffix=" / NCL" />
                 </span>
               </div>
               <div className="flex justify-between gap-2 pb-2 border-b border-line/60">
                 <span className="text-stone">Gross value</span>
                 <span className="font-mono tabular-nums text-ivory">
-                  {formatNzd(cashQuote.grossCents)}
+                  <CurrencyValue cents={cashQuote.grossCents} prefer="nzd" />
                 </span>
               </div>
               <div className="flex justify-between gap-2 pb-2 border-b border-line/60">
                 <span className="text-stone">Pool fee ({household.feeCash}%)</span>
                 <span className="font-mono tabular-nums text-terracotta">
-                  −{formatNzd(cashQuote.feeCents)}
+                  <CurrencyValue cents={cashQuote.feeCents} prefix="−" prefer="nzd" />
                 </span>
               </div>
               <div className="flex justify-between gap-2 pt-1">
                 <span className="font-medium text-ivory">Estimated payout</span>
                 <span className="font-serif text-2xl tabular-nums text-gold-bright">
-                  {formatNzd(cashQuote.netCents)}
+                  <CurrencyValue cents={cashQuote.netCents} prefer="nzd" />
                 </span>
               </div>
             </div>
@@ -394,22 +402,17 @@ export function RedeemView({
                   </select>
                 </div>
 
-                <div>
-                  <label htmlFor="xferQrk" className="block text-xs text-stone mb-1.5">
-                    Tokens to send (QRK)
-                  </label>
-                  <input
-                    id="xferQrk"
-                    type="number"
-                    min={1}
-                    step={0.01}
-                    required
-                    value={xferQrk}
-                    onChange={(e) => setXferQrk(e.target.value)}
-                    placeholder="e.g. 50"
-                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm font-mono tabular-nums text-ivory"
-                  />
-                </div>
+                <DualCurrencyInput
+                  id="xferQrk"
+                  label="Amount to send"
+                  canonicalUnit="qrk"
+                  min={1}
+                  step={0.01}
+                  required
+                  value={xferQrk}
+                  onChange={setXferQrk}
+                  placeholder="e.g. 50"
+                />
 
                 <div>
                   <label htmlFor="xferTerms" className="block text-xs text-stone mb-1.5">
@@ -443,18 +446,20 @@ export function RedeemView({
             <div className="space-y-3 text-sm">
               <div className="flex justify-between gap-2 pb-2 border-b border-line/60">
                 <span className="text-stone">Debited from you</span>
-                <span className="font-mono tabular-nums text-ivory">{formatQrk(xferAmtPlk)}</span>
+                <span className="font-mono tabular-nums text-ivory">
+                  <CurrencyValue plk={xferAmtPlk} />
+                </span>
               </div>
               <div className="flex justify-between gap-2 pb-2 border-b border-line/60">
                 <span className="text-stone">Burn fee ({household.feeXfer}%)</span>
                 <span className="font-mono tabular-nums text-terracotta">
-                  −{formatQrk(xferFeePlk)}
+                  <CurrencyValue plk={xferFeePlk} prefix="−" />
                 </span>
               </div>
               <div className="flex justify-between gap-2 pt-1">
                 <span className="font-medium text-ivory">Recipient receives</span>
                 <span className="font-serif text-2xl tabular-nums text-gold-bright">
-                  {formatQrk(xferNetPlk)}
+                  <CurrencyValue plk={xferNetPlk} />
                 </span>
               </div>
             </div>
@@ -486,10 +491,18 @@ export function RedeemView({
               </button>
             </div>
             <p className="text-sm text-stone mb-4">
-              Cost: <span className="font-mono text-gold-bright tabular-nums">{formatQrk(selectedReward.costPlk)}</span>
-              {selectedReward.cashBackedCents > 0
-                ? ` · ${formatNzd(selectedReward.cashBackedCents)} funded from pool`
-                : ' · Household perk'}
+              Cost:{' '}
+              <span className="font-mono text-gold-bright tabular-nums">
+                <CurrencyValue plk={selectedReward.costPlk} />
+              </span>
+              {selectedReward.cashBackedCents > 0 ? (
+                <>
+                  {' · '}
+                  <CurrencyValue cents={selectedReward.cashBackedCents} /> funded from pool
+                </>
+              ) : (
+                ' · Household perk'
+              )}
             </p>
             <form onSubmit={handleRedeemReward} className="space-y-4">
               <div>

@@ -27,6 +27,7 @@ import { ROLE_LABELS, hasPermission } from '../lib/rbac';
 import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useCurrency } from './CurrencyContext';
 
 interface AppShellProps {
   household: Household;
@@ -77,6 +78,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { mode: currencyMode, setMode: setCurrencyMode } = useCurrency();
   const isAdmin = hasPermission(currentMember, 'treasury:manage');
 
   const workspaceNav: Array<{
@@ -365,12 +367,33 @@ export function AppShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div
+              className="inline-flex items-center rounded-lg border border-line bg-panel p-0.5 shrink-0"
+              role="group"
+              aria-label="Preferred currency display and input"
+              title="Switch default display & entry currency between QRK and NZD"
+            >
+              {(['qrk', 'nzd'] as const).map((unit) => (
+                <button
+                  key={unit}
+                  type="button"
+                  onClick={() => setCurrencyMode(unit)}
+                  className={`px-2 py-1 text-[11px] font-mono uppercase rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    currencyMode === unit
+                      ? 'bg-gold text-obsidian font-semibold'
+                      : 'text-stone hover:text-ivory'
+                  }`}
+                >
+                  {unit}
+                </button>
+              ))}
+            </div>
             <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={() => go(activeView === 'earn' ? 'redeem' : 'earn')}
-              className="px-3.5 sm:px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3 sm:px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {activeView === 'earn' ? 'Redeem' : 'Claim task'}
             </button>

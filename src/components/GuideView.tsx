@@ -12,6 +12,7 @@ import {
   supplyBase,
 } from '../lib/economy';
 import { Emblem } from './AuthGate';
+import { CurrencyValue } from './CurrencyValue';
 
 const CHART_MAX_QRK = 10000;
 const SVG_W = 680;
@@ -106,6 +107,7 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
     return {
       poolCents,
       targetPlk,
+      basePlk,
       nclCents,
       walletsClaimCents,
       claimPct,
@@ -276,13 +278,23 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
             <div>
               <p className="text-xs text-stone-dim">Live rate</p>
               <p className="font-mono text-2xl text-gold-bright tabular-nums">
-                1 NCL = {formatNzd(sim.nclCents)}
+                1 NCL ={' '}
+                <CurrencyValue
+                  cents={sim.nclCents}
+                  plk={PLK_PER_NCL}
+                  rateOverride={sim.basePlk > 0 ? sim.poolCents / sim.basePlk : 0}
+                  prefer="nzd"
+                />
               </p>
             </div>
             <div>
               <p className="text-xs text-stone-dim">Wallets claim</p>
               <p className="font-mono text-lg text-ivory tabular-nums">
-                {formatNzd(sim.walletsClaimCents)}{' '}
+                <CurrencyValue
+                  cents={sim.walletsClaimCents}
+                  plk={walletsQrk * PLK_PER_QRK}
+                  rateOverride={sim.basePlk > 0 ? sim.poolCents / sim.basePlk : 0}
+                />{' '}
                 <span className="text-stone-dim text-sm">({sim.claimPct.toFixed(1)}%)</span>
               </p>
             </div>
@@ -295,7 +307,11 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
               <div className="flex items-center justify-between text-xs">
                 <span className="text-stone">Reward pool</span>
                 <span className="font-mono text-gold-bright tabular-nums">
-                  {formatNzd(poolNzd * 100)}
+                  <CurrencyValue
+                    cents={poolNzd * 100}
+                    rateOverride={sim.basePlk > 0 ? sim.poolCents / sim.basePlk : 0}
+                    prefer="nzd"
+                  />
                 </span>
               </div>
               <input
@@ -313,7 +329,10 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
               <div className="flex items-center justify-between text-xs">
                 <span className="text-stone">Cycle target</span>
                 <span className="font-mono text-gold-bright tabular-nums">
-                  {targetQrk.toLocaleString('en-NZ')} QRK
+                  <CurrencyValue
+                    plk={targetQrk * PLK_PER_QRK}
+                    rateOverride={sim.basePlk > 0 ? sim.poolCents / sim.basePlk : 0}
+                  />
                 </span>
               </div>
               <input
@@ -331,7 +350,10 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
               <div className="flex items-center justify-between text-xs">
                 <span className="text-stone">Tokens in wallets</span>
                 <span className="font-mono text-gold-bright tabular-nums">
-                  {walletsQrk.toLocaleString('en-NZ')} QRK
+                  <CurrencyValue
+                    plk={walletsQrk * PLK_PER_QRK}
+                    rateOverride={sim.basePlk > 0 ? sim.poolCents / sim.basePlk : 0}
+                  />
                 </span>
               </div>
               <input
@@ -518,12 +540,14 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
                       <tr key={qrk}>
                         <td className="py-2.5 pr-4 text-ivory">{qrk.toLocaleString('en-NZ')}</td>
                         <td className="py-2.5 pr-4 text-stone">
-                          {(bPlk / PLK_PER_QRK).toLocaleString('en-NZ')} QRK
+                          <CurrencyValue plk={bPlk} rateOverride={rPlk} prefer="qrk" />
                         </td>
                         <td className="py-2.5 pr-4 text-right text-gold-bright">
-                          {formatNzd(nclCents)}
+                          <CurrencyValue cents={nclCents} plk={PLK_PER_NCL} rateOverride={rPlk} prefer="nzd" />
                         </td>
-                        <td className="py-2.5 text-right text-ivory">{formatNzd(claimCents)}</td>
+                        <td className="py-2.5 text-right text-ivory">
+                          <CurrencyValue cents={claimCents} plk={qrk * PLK_PER_QRK} rateOverride={rPlk} prefer="nzd" />
+                        </td>
                       </tr>
                     );
                   })}
@@ -566,10 +590,19 @@ export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void })
                       </td>
                       <td className="px-5 py-3 text-xs text-stone-dim">{t.proof}</td>
                       <td className="px-5 py-3 text-right font-mono tabular-nums text-gold-bright">
-                        {t.qrk} QRK
+                        <CurrencyValue
+                          plk={t.qrk * PLK_PER_QRK}
+                          rateOverride={exRatePerPlk}
+                          prefer="qrk"
+                        />
                       </td>
                       <td className="px-5 py-3 text-right font-mono tabular-nums text-stone">
-                        {formatNzd(estCents)}
+                        <CurrencyValue
+                          cents={estCents}
+                          plk={t.qrk * PLK_PER_QRK}
+                          rateOverride={exRatePerPlk}
+                          prefer="nzd"
+                        />
                       </td>
                     </tr>
                   );

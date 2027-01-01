@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { formatNzd } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
+import { DualCurrencyInput } from './DualCurrencyInput';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
   submitCycleClose,
@@ -139,21 +141,21 @@ export function TreasuryView({
       {/* Summary Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-1">Reward pool (NZD)</p>
+          <p className="text-xs text-stone mb-1">Reward pool</p>
           <p className="font-serif text-3xl text-gold-bright tabular-nums">
-            {formatNzd(economy.poolCents)}
+            <CurrencyValue cents={economy.poolCents} />
           </p>
         </div>
         <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-1">Savings vault (NZD)</p>
+          <p className="text-xs text-stone mb-1">Savings vault</p>
           <p className="font-serif text-3xl text-gold-bright tabular-nums">
-            {formatNzd(economy.vaultCents)}
+            <CurrencyValue cents={economy.vaultCents} />
           </p>
         </div>
         <div className="border border-line bg-panel rounded-xl p-5">
           <p className="text-xs text-stone mb-1">Sweepable on close ({household.sweep}%)</p>
           <p className="font-serif text-3xl text-gold-bright tabular-nums">
-            {formatNzd(economy.sweepableCents)}
+            <CurrencyValue cents={economy.sweepableCents} />
           </p>
         </div>
       </div>
@@ -172,54 +174,42 @@ export function TreasuryView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="incTotal" className="block text-xs text-stone mb-1">
-                Income (NZD)
-              </label>
-              <input
-                id="incTotal"
-                type="number"
-                min={0}
-                step={0.01}
-                required
-                value={incTotal}
-                onChange={(e) => setIncTotal(e.target.value)}
-                placeholder="5000"
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-              />
-            </div>
-            <div>
-              <label htmlFor="capex" className="block text-xs text-stone mb-1">
-                CAPEX (NZD)
-              </label>
-              <input
-                id="capex"
-                type="number"
-                min={0}
-                step={0.01}
-                required
-                value={capex}
-                onChange={(e) => setCapex(e.target.value)}
-                placeholder="800"
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-              />
-            </div>
-            <div>
-              <label htmlFor="opex" className="block text-xs text-stone mb-1">
-                OPEX (NZD)
-              </label>
-              <input
-                id="opex"
-                type="number"
-                min={0}
-                step={0.01}
-                required
-                value={opex}
-                onChange={(e) => setOpex(e.target.value)}
-                placeholder="3600"
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
-              />
-            </div>
+            <DualCurrencyInput
+              id="incTotal"
+              label="Income"
+              canonicalUnit="nzd"
+              min={0}
+              step={0.01}
+              required
+              compact
+              value={incTotal}
+              onChange={setIncTotal}
+              placeholder="5000"
+            />
+            <DualCurrencyInput
+              id="capex"
+              label="CAPEX"
+              canonicalUnit="nzd"
+              min={0}
+              step={0.01}
+              required
+              compact
+              value={capex}
+              onChange={setCapex}
+              placeholder="800"
+            />
+            <DualCurrencyInput
+              id="opex"
+              label="OPEX"
+              canonicalUnit="nzd"
+              min={0}
+              step={0.01}
+              required
+              compact
+              value={opex}
+              onChange={setOpex}
+              placeholder="3600"
+            />
           </div>
 
           <div>
@@ -243,7 +233,7 @@ export function TreasuryView({
                 leftCents < 0 ? 'text-terracotta' : 'text-gold-bright'
               }`}
             >
-              Left over for pool: {formatNzd(leftCents)}
+              Left over for pool: <CurrencyValue cents={leftCents} />
             </span>
             <button
               type="submit"
@@ -266,7 +256,7 @@ export function TreasuryView({
               <p className="text-sm text-stone leading-relaxed">
                 Moves {household.sweep}% of the unclaimed pool (currently{' '}
                 <span className="font-mono text-gold-bright tabular-nums">
-                  {formatNzd(economy.sweepableCents)}
+                  <CurrencyValue cents={economy.sweepableCents} />
                 </span>
                 ) to the savings vault and resets the cycle redeemed counter. Wallet tokens and the
                 dollars backing them carry over safely.
@@ -300,21 +290,19 @@ export function TreasuryView({
                 Record a purposeful withdrawal from locked household savings.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
               <div className="sm:col-span-1">
-                <label htmlFor="vAmt" className="block text-xs text-stone mb-1">
-                  Amount (NZD)
-                </label>
-                <input
+                <DualCurrencyInput
                   id="vAmt"
-                  type="number"
+                  label="Amount"
+                  canonicalUnit="nzd"
                   min={0.01}
                   step={0.01}
                   required
+                  compact
                   value={vaultAmt}
-                  onChange={(e) => setVaultAmt(e.target.value)}
+                  onChange={setVaultAmt}
                   placeholder="100"
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
                 />
               </div>
               <div className="sm:col-span-2">

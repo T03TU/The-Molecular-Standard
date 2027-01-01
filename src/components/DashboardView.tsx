@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, ExternalLink, X } from 'lucide-react';
 import {
-  formatNzd,
-  formatQrk,
   formatShortDate,
   getMemberColor,
   quoteCashout,
+  PLK_PER_NCL,
 } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { sanitizeSafeUrl } from '../lib/crypto';
 import { decideTransaction, seedSampleLedgerEntries } from '../lib/householdService';
@@ -112,51 +112,80 @@ export function DashboardView({
     }
   }
 
-  function txSummary(tx: LedgerTransaction): { title: string; detail: string; value: string } {
+  function txSummary(tx: LedgerTransaction): { title: string; detail: string; value: ReactNode } {
     switch (tx.type) {
       case 'earn':
         return {
           title: tx.taskName || 'Task claim',
           detail: tx.note || 'Proof attached',
-          value: `+${formatQrk(tx.amt)}`,
+          value: <CurrencyValue plk={tx.amt} prefix="+" />,
         };
       case 'cashout': {
         const est = quoteCashout(economy.rateCentsPerPlk, household.feeCash, tx.amt);
+        const lockedCents = tx.status === 'approved' ? tx.netCents : est.netCents;
         return {
           title: 'NZD cash-out',
           detail: tx.note || 'Pool redemption',
-          value: `−${formatQrk(tx.amt)} · ≈ ${formatNzd(tx.status === 'approved' ? tx.netCents : est.netCents)}`,
+          value: (
+            <CurrencyValue
+              plk={tx.amt}
+              prefix="−"
+              lockedCents={lockedCents}
+              altNote={
+                tx.status === 'approved'
+                  ? 'Locked payout after fee'
+                  : `Est. net payout (${household.feeCash}% fee)`
+              }
+            />
+          ),
         };
       }
       case 'reward':
         return {
           title: tx.rewardTitle || 'Reward redemption',
-          detail: tx.note || (tx.netCents > 0 ? `Cash-backed ${formatNzd(tx.netCents)}` : 'Household perk'),
-          value: `−${formatQrk(tx.amt)}`,
+          detail: tx.note || (tx.netCents > 0 ? 'Cash-backed reward' : 'Household perk'),
+          value: (
+            <CurrencyValue
+              plk={tx.amt}
+              prefix="−"
+              lockedCents={tx.netCents > 0 ? tx.netCents : undefined}
+              altNote={tx.netCents > 0 ? 'Cash-backed pool amount' : undefined}
+            />
+          ),
         };
       case 'transfer':
         return {
           title: `Transfer to ${tx.targetName || 'member'}`,
           detail: tx.note || 'Peer agreement',
-          value: `${formatQrk(tx.amt)} · fee ${formatQrk(tx.feePlk)}`,
+          value: (
+            <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+              <CurrencyValue plk={tx.amt} />
+              <span className="text-stone-dim">· fee</span>
+              <CurrencyValue plk={tx.feePlk} />
+            </span>
+          ),
         };
       case 'deposit':
         return {
           title: 'Pay day deposit',
-          detail: tx.note || `Income ${formatNzd(tx.incTotal)}`,
-          value: `+${formatNzd(tx.leftCents)}`,
+          detail: tx.note || 'Pool funding deposit',
+          value: <CurrencyValue cents={tx.leftCents} prefix="+" />,
         };
       case 'close':
         return {
           title: 'Cycle close sweep',
           detail: tx.note || 'Unclaimed pool moved to vault',
-          value: formatNzd(tx.status === 'approved' ? tx.sweptCents : economy.sweepableCents),
+          value: (
+            <CurrencyValue
+              cents={tx.status === 'approved' ? tx.sweptCents : economy.sweepableCents}
+            />
+          ),
         };
       case 'vault':
         return {
           title: 'Vault withdrawal',
           detail: tx.note || 'Approved purpose',
-          value: `−${formatNzd(tx.vaultCents)}`,
+          value: <CurrencyValue cents={tx.vaultCents} prefix="−" />,
         };
       default:
         return {
@@ -179,7 +208,7 @@ export function DashboardView({
             {household.name}
           </h1>
           <p className="text-sm text-stone mt-1">
-            Cycle target {formatQrk(household.target)} · Cash-out fee {household.feeCash}% · Transfer fee {household.feeXfer}%
+            Cycle target <CurrencyValue plk={household.target} /> · Cash-out fee {household.feeCash}% · Transfer fee {household.feeXfer}%
           </p>
         </div>
         {canSeedSample && transactions.length === 0 && (
@@ -199,17 +228,17 @@ export function DashboardView({
         <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
           <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Reward pool</p>
           <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
-            {formatNzd(economy.poolCents)}
+            <CurrencyValue cents={economy.poolCents} />
           </p>
           <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
-            {formatQrk(economy.basePlk)} supply base
+            <CurrencyValue plk={economy.basePlk} /> supply base
           </p>
         </div>
 
         <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
           <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Savings vault</p>
           <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
-            {formatNzd(economy.vaultCents)}
+            <CurrencyValue cents={economy.vaultCents} />
           </p>
           <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 truncate">
             {household.sweep}% sweep at close
@@ -219,18 +248,23 @@ export function DashboardView({
         <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
           <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Your wallet</p>
           <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
-            ℏ {formatQrk(myBalPlk, false)}
+            <CurrencyValue plk={myBalPlk} prefix="ℏ " />
           </p>
           <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
-            QRK · {formatNzd(myNzdCents)}
-            {myPendingPlk > 0 ? ` · ${formatQrk(myPendingPlk)} pending` : ''}
+            ≈ <CurrencyValue cents={myNzdCents} prefer="nzd" />
+            {myPendingPlk > 0 ? (
+              <>
+                {' · '}
+                <CurrencyValue plk={myPendingPlk} /> pending
+              </>
+            ) : null}
           </p>
         </div>
 
         <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
           <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Exchange rate</p>
           <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
-            {formatNzd(economy.nclValueCents)}
+            <CurrencyValue cents={economy.nclValueCents} plk={PLK_PER_NCL} prefer="nzd" />
           </p>
           <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
             per 1 NCL (100 QRK)
@@ -243,7 +277,7 @@ export function DashboardView({
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
           <h2 className="font-serif text-2xl text-gold-bright">Claims on the pool</h2>
           <span className="font-mono text-xs text-stone tabular-nums">
-            {formatQrk(economy.supplyPlk)} issued · {economy.unclaimedPct.toFixed(1)}% unclaimed
+            <CurrencyValue plk={economy.supplyPlk} /> issued · {economy.unclaimedPct.toFixed(1)}% unclaimed
           </span>
         </div>
 
@@ -271,7 +305,7 @@ export function DashboardView({
               />
               <span className="text-ivory">{m.displayName}</span>
               <span className="font-mono tabular-nums text-stone-dim">
-                {formatQrk(m.balPlk)} ({m.claimPct.toFixed(1)}%)
+                <CurrencyValue plk={m.balPlk} /> ({m.claimPct.toFixed(1)}%)
               </span>
             </div>
           ))}

@@ -17,6 +17,7 @@ import { X } from 'lucide-react';
 import { AppLockScreen } from './components/AppLockScreen';
 import { AppShell } from './components/AppShell';
 import { AuthGate, Emblem } from './components/AuthGate';
+import { CurrencyProvider } from './components/CurrencyContext';
 import { DashboardView } from './components/DashboardView';
 import { EarnView } from './components/EarnView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -636,7 +637,7 @@ function AppContent() {
   }
 
   return (
-    <>
+    <CurrencyProvider rateCentsPerPlk={economy.rateCentsPerPlk}>
       <AppShell
         household={household}
         currentMember={currentMember}
@@ -751,7 +752,7 @@ function AppContent() {
       />
       <OfflineIndicator />
       {toastEl}
-    </>
+    </CurrencyProvider>
   );
 }
 

@@ -1,6 +1,6 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Download, ExternalLink, Lock, Search, ShieldCheck, X } from 'lucide-react';
-import { formatNzd, formatQrk } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
 import { sanitizeSafeUrl } from '../lib/crypto';
 import { decryptEncryptedLedgerJson, exportEncryptedLedgerJson } from '../lib/householdService';
 import { hasPermission } from '../lib/rbac';
@@ -132,23 +132,59 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
     }
   }
 
-  function formatTokens(tx: LedgerTransaction): string {
-    if (tx.type === 'earn') return `+${formatQrk(tx.amt)}`;
-    if (tx.type === 'cashout' || tx.type === 'reward') return `−${formatQrk(tx.amt)}`;
-    if (tx.type === 'transfer') return `${formatQrk(tx.amt)}`;
+  function formatTokens(tx: LedgerTransaction): ReactNode {
+    if (tx.type === 'earn') return <CurrencyValue plk={tx.amt} prefix="+" prefer="qrk" />;
+    if (tx.type === 'cashout') {
+      return (
+        <CurrencyValue
+          plk={tx.amt}
+          prefix="−"
+          prefer="qrk"
+          lockedCents={tx.status === 'approved' ? tx.netCents : undefined}
+          altNote={tx.status === 'approved' ? 'Locked payout after fee' : undefined}
+        />
+      );
+    }
+    if (tx.type === 'reward') {
+      return (
+        <CurrencyValue
+          plk={tx.amt}
+          prefix="−"
+          prefer="qrk"
+          lockedCents={tx.netCents > 0 ? tx.netCents : undefined}
+          altNote={tx.netCents > 0 ? 'Cash-backed pool amount' : undefined}
+        />
+      );
+    }
+    if (tx.type === 'transfer') return <CurrencyValue plk={tx.amt} prefer="qrk" />;
     return '—';
   }
 
-  function formatMoney(tx: LedgerTransaction): string {
-    if (tx.type === 'deposit') return `+${formatNzd(tx.leftCents)}`;
+  function formatMoney(tx: LedgerTransaction): ReactNode {
+    if (tx.type === 'deposit') return <CurrencyValue cents={tx.leftCents} prefix="+" prefer="nzd" />;
     if (tx.type === 'cashout') {
-      return tx.status === 'approved' ? `${formatNzd(tx.netCents)}` : 'Pending lock';
+      return tx.status === 'approved' ? (
+        <CurrencyValue
+          cents={tx.netCents}
+          plk={tx.amt}
+          prefer="nzd"
+          altNote="Locked payout after fee"
+        />
+      ) : (
+        'Pending lock'
+      );
     }
-    if (tx.type === 'reward' && tx.netCents > 0) return `−${formatNzd(tx.netCents)}`;
+    if (tx.type === 'reward' && tx.netCents > 0) {
+      return <CurrencyValue cents={tx.netCents} plk={tx.amt} prefix="−" prefer="nzd" />;
+    }
     if (tx.type === 'close') {
-      return tx.status === 'approved' ? `${formatNzd(tx.sweptCents)} vault` : 'Pending';
+      return tx.status === 'approved' ? (
+        <CurrencyValue cents={tx.sweptCents} suffix=" vault" prefer="nzd" />
+      ) : (
+        'Pending'
+      );
     }
-    if (tx.type === 'vault') return `−${formatNzd(tx.vaultCents)}`;
+    if (tx.type === 'vault') return <CurrencyValue cents={tx.vaultCents} prefix="−" prefer="nzd" />;
     return '—';
   }
 
@@ -298,17 +334,17 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
                       )}
                       {tx.type === 'deposit' && (
                         <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
-                          Income {formatNzd(tx.incTotal)} · CAPEX {formatNzd(tx.capex)} · OPEX {formatNzd(tx.opex)}
+                          Income <CurrencyValue cents={tx.incTotal} /> · CAPEX <CurrencyValue cents={tx.capex} /> · OPEX <CurrencyValue cents={tx.opex} />
                         </p>
                       )}
                       {tx.type === 'cashout' && tx.status === 'approved' && (
                         <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
-                          Fee kept in pool: {formatNzd(tx.feeCents)}
+                          Fee kept in pool: <CurrencyValue cents={tx.feeCents} />
                         </p>
                       )}
                       {tx.type === 'transfer' && (
                         <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
-                          Burn fee: {formatQrk(tx.feePlk)}
+                          Burn fee: <CurrencyValue plk={tx.feePlk} />
                         </p>
                       )}
                       {safeProofUrl && (

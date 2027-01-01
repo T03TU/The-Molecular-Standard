@@ -1,11 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { ImagePlus, Search, X } from 'lucide-react';
 import {
-  formatNzd,
-  formatQrk,
   shrinkProofImage,
   todayDateStr,
 } from '../lib/economy';
+import { CurrencyValue } from './CurrencyValue';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { submitEarnClaim } from '../lib/householdService';
 import type {
@@ -186,7 +185,6 @@ export function EarnView({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((task) => {
             const doneToday = isClaimedToday(task, todayDateStr());
-            const estNzd = Math.floor(task.amt * economy.rateCentsPerPlk);
             return (
               <div
                 key={task.id}
@@ -198,11 +196,11 @@ export function EarnView({
                       {task.name}
                     </h2>
                     <span className="font-mono text-sm text-gold tabular-nums whitespace-nowrap shrink-0">
-                      +{formatQrk(task.amt)}
+                      <CurrencyValue plk={task.amt} prefix="+" />
                     </span>
                   </div>
                   <p className="text-xs text-stone-dim">
-                    {task.category} · {task.limit === 'day' ? 'Once a day' : 'Each time achieved'} · ≈ {formatNzd(estNzd)}
+                    {task.category} · {task.limit === 'day' ? 'Once a day' : 'Each time achieved'}
                   </p>
                   <p className="text-sm text-stone">
                     Proof: {task.proof}
@@ -243,7 +241,7 @@ export function EarnView({
                 <p className="text-xs text-gold uppercase tracking-wider mb-1">Submit Claim</p>
                 <h2 className="font-serif text-3xl text-gold-bright">{selectedTask.name}</h2>
                 <p className="text-xs text-stone font-mono tabular-nums mt-1">
-                  Reward: +{formatQrk(selectedTask.amt)} · Expected proof: {selectedTask.proof}
+                  Reward: <CurrencyValue plk={selectedTask.amt} prefix="+" /> · Expected proof: {selectedTask.proof}
                 </p>
               </div>
               <button
