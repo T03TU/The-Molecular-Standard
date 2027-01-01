@@ -125,18 +125,18 @@ export function AuthGate({
   // Unauthenticated landing & Google Sign-In
   if (!user) {
     return (
-      <div className="min-h-screen bg-obsidian text-ivory flex flex-col">
-        <header className="w-full max-w-6xl mx-auto px-6 py-6 flex items-center justify-between gap-8 border-b border-line">
-          <span className="font-serif text-xl font-semibold tracking-wide text-gold-bright whitespace-nowrap shrink-0">
-            ℏ The Molecular Standard
+      <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-obsidian text-ivory flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex items-center justify-between gap-3 sm:gap-8 border-b border-line">
+          <span className="font-serif text-base sm:text-xl font-semibold tracking-wide text-gold-bright whitespace-nowrap shrink-0 truncate">
+            ℏ Molecular Standard
           </span>
           <button
             type="button"
             onClick={handleSignIn}
             disabled={busy}
-            className="px-5 py-2.5 bg-gold text-obsidian text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
           >
-            {busy ? 'Signing in…' : 'Sign in with Google'}
+            {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </header>
 
@@ -146,7 +146,7 @@ export function AuthGate({
               <p className="text-xs font-medium tracking-[0.2em] uppercase text-gold">
                 Household Currency &amp; Accountability
               </p>
-              <h1 className="font-serif text-5xl sm:text-6xl lg:text-7xl font-medium text-gold-bright leading-[1.04] text-balance">
+              <h1 className="font-serif text-4xl sm:text-6xl lg:text-7xl font-medium text-gold-bright leading-[1.06] text-balance">
                 Earn habits. Back every token with real dollars.
               </h1>
               <p className="text-base text-stone max-w-xl leading-relaxed">
@@ -219,10 +219,10 @@ export function AuthGate({
 
   // Signed in, needs to create or join a household
   return (
-    <div className="min-h-screen bg-obsidian text-ivory flex flex-col">
-      <header className="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between gap-6 border-b border-line">
-        <span className="font-serif text-xl font-semibold text-gold-bright whitespace-nowrap shrink-0">
-          ℏ The Molecular Standard
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-obsidian text-ivory flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-5 flex items-center justify-between gap-4 border-b border-line">
+        <span className="font-serif text-lg sm:text-xl font-semibold text-gold-bright whitespace-nowrap shrink-0 truncate">
+          ℏ Molecular Standard
         </span>
         <button
           type="button"

@@ -24,7 +24,34 @@ import {
   todayDateStr,
 } from './economy';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import {
+  decryptWithPassphrase,
+  encryptWithPassphrase,
+  sanitizeSafeUrl,
+  type EncryptedEnvelope,
+} from './crypto';
 import { assertPermission, canCancelTransaction, canDeleteGoal } from './rbac';
+
+export const ADMIN_ONLY_INVITE_SENTINEL = 'ADMINONLY1';
+
+export async function fetchAdminInviteCode(
+  household: Household,
+  admin: HouseholdMember
+): Promise<string> {
+  assertPermission(admin, 'household:manage_invites', 'Only household Admins can view the invite code.');
+  try {
+    const snap = await getDoc(doc(db, 'households', household.id, 'adminSecrets', 'invite'));
+    if (snap.exists()) {
+      const code = (snap.data() as { code?: string }).code;
+      if (code) return code;
+    }
+  } catch {
+    // Fall back to legacy field if adminSecrets doc does not exist yet
+  }
+  return household.inviteCode && household.inviteCode !== ADMIN_ONLY_INVITE_SENTINEL
+    ? household.inviteCode
+    : '';
+}
 import type {
   AvatarStyle,
   DerivedEconomy,
@@ -162,12 +189,12 @@ export async function createHousehold(
   const householdId = makeId('hh');
   const inviteCode = generateInviteCode(8);
 
-  // Batch 1: Core household, owner admin member, and invite code (3 docs = 8 rule lookups, safely < 20 limit)
+  // Batch 1: Core household, owner admin member, invite lookup, and Admin-only secret (4 docs = 9 rule lookups, safely < 20 limit)
   const coreBatch = writeBatch(db);
   coreBatch.set(doc(db, 'households', householdId), {
     id: householdId,
     name: cleanName,
-    inviteCode,
+    inviteCode: ADMIN_ONLY_INVITE_SENTINEL,
     ownerId: user.uid,
     target: targetPlk,
     feeCash: DEFAULT_FEE_CASH,
@@ -193,6 +220,10 @@ export async function createHousehold(
     createdBy: user.uid,
     active: true,
     createdAt: serverTimestamp(),
+  });
+  coreBatch.set(doc(db, 'households', householdId, 'adminSecrets', 'invite'), {
+    code: inviteCode,
+    updatedAt: serverTimestamp(),
   });
 
   try {
@@ -357,6 +388,10 @@ export async function submitEarnClaim(
   photoData: string
 ): Promise<void> {
   assertPermission(member, 'transactions:submit');
+  const safeUrl = sanitizeSafeUrl(sanitizeStr(proofUrl, SCHEMA_LIMITS.PROOF_URL_MAX));
+  if (proofUrl.trim() && !safeUrl) {
+    throw new Error('Proof link must start with https:// or http://.');
+  }
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(id, 'earn', member.uid, member.displayName, 'pending', date),
@@ -364,7 +399,7 @@ export async function submitEarnClaim(
     taskName: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
     amt: task.amt,
     note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
-    proofUrl: sanitizeStr(proofUrl, SCHEMA_LIMITS.PROOF_URL_MAX),
+    proofUrl: safeUrl,
     photoData: photoData.slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
   };
   try {
@@ -777,9 +812,12 @@ export async function updateHouseholdSettings(
   });
 
   if (cleanName !== household.name) {
-    batch.update(doc(db, 'inviteCodes', household.inviteCode), {
-      householdName: cleanName,
-    });
+    const activeCode = await fetchAdminInviteCode(household, admin);
+    if (activeCode) {
+      batch.update(doc(db, 'inviteCodes', activeCode), {
+        householdName: cleanName,
+      });
+    }
   }
 
   const txId = makeId('tx');
@@ -804,11 +842,14 @@ export async function rotateInviteCode(
 ): Promise<string> {
   assertPermission(admin, 'household:manage_invites', 'Only household Admins can rotate the invite code.');
   const adminUid = admin.uid;
+  const previousCode = await fetchAdminInviteCode(household, admin);
   const newCode = generateInviteCode(8);
   const batch = writeBatch(db);
-  batch.update(doc(db, 'inviteCodes', household.inviteCode), {
-    active: false,
-  });
+  if (previousCode) {
+    batch.update(doc(db, 'inviteCodes', previousCode), {
+      active: false,
+    });
+  }
   batch.set(doc(db, 'inviteCodes', newCode), {
     code: newCode,
     householdId: household.id,
@@ -817,15 +858,19 @@ export async function rotateInviteCode(
     active: true,
     createdAt: serverTimestamp(),
   });
+  batch.set(doc(db, 'households', household.id, 'adminSecrets', 'invite'), {
+    code: newCode,
+    updatedAt: serverTimestamp(),
+  });
   batch.update(doc(db, 'households', household.id), {
-    inviteCode: newCode,
+    inviteCode: ADMIN_ONLY_INVITE_SENTINEL,
     updatedAt: serverTimestamp(),
   });
   try {
     await batch.commit();
     return newCode;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `inviteCodes/${newCode}`);
+    handleFirestoreError(err, OperationType.WRITE, `households/${household.id}/adminSecrets/invite`);
   }
 }
 
@@ -930,8 +975,8 @@ export async function seedSampleLedgerEntries(
   }
 }
 
-export function exportLedgerJson(household: Household, transactions: LedgerTransaction[]): void {
-  const clean = transactions.map((t) => ({
+function serializeTransactions(transactions: LedgerTransaction[]) {
+  return transactions.map((t) => ({
     ...t,
     createdAt:
       t.createdAt && typeof t.createdAt.toDate === 'function'
@@ -946,9 +991,63 @@ export function exportLedgerJson(household: Household, transactions: LedgerTrans
         ? t.decidedAt.toDate().toISOString()
         : null,
   }));
-  const blob = new Blob([JSON.stringify({ household: household.name, exportedAt: new Date().toISOString(), transactions: clean }, null, 2)], {
+}
+
+export async function exportEncryptedLedgerJson(
+  household: Household,
+  transactions: LedgerTransaction[],
+  passphrase: string
+): Promise<void> {
+  const payload = JSON.stringify(
+    {
+      household: household.name,
+      exportedAt: new Date().toISOString(),
+      transactions: serializeTransactions(transactions),
+    },
+    null,
+    2
+  );
+  const envelope = await encryptWithPassphrase(payload, passphrase);
+  const blob = new Blob([JSON.stringify(envelope, null, 2)], {
     type: 'application/json',
   });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `molecular-ledger-${todayDateStr()}.enc.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export async function decryptEncryptedLedgerJson(
+  fileText: string,
+  passphrase: string
+): Promise<{ household: string; exportedAt: string; transactions: LedgerTransaction[] }> {
+  const parsed = JSON.parse(fileText) as EncryptedEnvelope;
+  const decrypted = await decryptWithPassphrase(parsed, passphrase);
+  return JSON.parse(decrypted) as {
+    household: string;
+    exportedAt: string;
+    transactions: LedgerTransaction[];
+  };
+}
+
+export function exportLedgerJson(household: Household, transactions: LedgerTransaction[]): void {
+  const blob = new Blob(
+    [
+      JSON.stringify(
+        {
+          household: household.name,
+          exportedAt: new Date().toISOString(),
+          transactions: serializeTransactions(transactions),
+        },
+        null,
+        2
+      ),
+    ],
+    {
+      type: 'application/json',
+    }
+  );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `molecular-ledger-${todayDateStr()}.json`;
@@ -1238,9 +1337,12 @@ export async function updateHouseholdIdentity(
   });
 
   if (cleanName !== household.name) {
-    batch.update(doc(db, 'inviteCodes', household.inviteCode), {
-      householdName: cleanName,
-    });
+    const activeCode = await fetchAdminInviteCode(household, admin);
+    if (activeCode) {
+      batch.update(doc(db, 'inviteCodes', activeCode), {
+        householdName: cleanName,
+      });
+    }
     const txId = makeId('tx');
     batch.set(doc(db, 'households', household.id, 'transactions', txId), {
       ...emptyTxBase(txId, 'rule', admin.uid, admin.displayName, 'approved', todayDateStr()),

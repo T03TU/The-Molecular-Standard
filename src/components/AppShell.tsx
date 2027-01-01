@@ -8,6 +8,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  MoreHorizontal,
   Palette,
   ScrollText,
   Settings,
@@ -15,7 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import type { AppView, Household, HouseholdMember } from '../types';
-import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
+import {
+  getAllThemeIds,
+  type CustomThemeDefinition,
+  type ThemeId,
+} from '../lib/theme';
 import { ROLE_LABELS, hasPermission } from '../lib/rbac';
 import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
@@ -28,6 +33,7 @@ interface AppShellProps {
   pendingCount: number;
   pendingGoalsCount: number;
   theme: ThemeId;
+  customThemes: CustomThemeDefinition[];
   onThemeChange: (next: ThemeId) => void;
   onStartTutorial: () => void;
   onOpenHouseholdSettings?: () => void;
@@ -55,6 +61,7 @@ export function AppShell({
   pendingCount,
   pendingGoalsCount,
   theme,
+  customThemes,
   onThemeChange,
   onStartTutorial,
   onOpenHouseholdSettings,
@@ -80,6 +87,28 @@ export function AppShell({
     { id: 'guide', label: 'How It Works', icon: BookOpen },
   ];
 
+  const mobileTabs: Array<{
+    id: AppView;
+    label: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    {
+      id: 'dashboard',
+      label: 'Home',
+      icon: LayoutDashboard,
+      badge: isAdmin ? pendingCount : 0,
+    },
+    {
+      id: 'goals',
+      label: 'Goals',
+      icon: Target,
+      badge: pendingGoalsCount,
+    },
+    { id: 'earn', label: 'Earn', icon: ListChecks },
+    { id: 'redeem', label: 'Redeem', icon: Gift },
+  ];
+
   const adminNav: Array<{
     id: AppView;
     label: string;
@@ -87,9 +116,10 @@ export function AppShell({
   }> = [{ id: 'treasury', label: 'Treasury', icon: Landmark }];
 
   function cycleTheme() {
-    const idx = THEME_OPTIONS.findIndex((t) => t.id === theme);
-    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
-    onThemeChange(next.id);
+    const ids = getAllThemeIds(customThemes);
+    const idx = ids.indexOf(theme);
+    const next = ids[(idx + 1) % ids.length];
+    onThemeChange(next);
   }
 
   function go(view: AppView) {
@@ -98,8 +128,8 @@ export function AppShell({
   }
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-panel border-r border-line">
-      <div className="px-5 py-5 border-b border-line flex items-center justify-between gap-3">
+    <div className="flex flex-col h-full bg-panel border-r border-line pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="px-5 py-4 sm:py-5 border-b border-line flex items-center justify-between gap-3 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -124,14 +154,14 @@ export function AppShell({
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden p-1.5 text-stone hover:text-ivory cursor-pointer"
+          className="lg:hidden p-2 -mr-1 text-stone hover:text-ivory cursor-pointer shrink-0"
           aria-label="Close navigation"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto" aria-label="Primary navigation">
+      <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto overscroll-contain" aria-label="Primary navigation">
         <div className="space-y-1">
           <p className="px-3 pb-1 text-[10px] font-medium tracking-[0.16em] uppercase text-stone-dim">
             Workspace
@@ -199,7 +229,7 @@ export function AppShell({
         )}
       </nav>
 
-      <div className="px-4 py-4 border-t border-line space-y-3">
+      <div className="px-4 py-4 border-t border-line space-y-3 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -260,9 +290,9 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen flex bg-obsidian text-ivory">
+    <div className="h-[100dvh] w-full max-w-[100vw] overflow-hidden flex bg-obsidian text-ivory">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[248px] shrink-0 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-[248px] shrink-0 h-full">
         {sidebarContent}
       </aside>
 
@@ -274,20 +304,20 @@ export function AppShell({
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-50 w-[264px] max-w-[82vw] h-full">
+          <aside className="relative z-50 w-[272px] max-w-[82vw] h-full">
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-8 border-b border-line bg-obsidian/92 backdrop-blur-sm flex items-center justify-between gap-6">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Main Content Region — locked inside phone viewport */}
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        <header className="shrink-0 z-30 min-h-[3.5rem] sm:h-16 pt-[env(safe-area-inset-top)] px-3.5 sm:px-8 border-b border-line bg-obsidian/95 backdrop-blur-sm flex items-center justify-between gap-3 sm:gap-6">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-stone hover:text-ivory cursor-pointer shrink-0"
+              className="lg:hidden p-2 -ml-1.5 text-stone hover:text-ivory cursor-pointer shrink-0"
               aria-label="Open navigation"
             >
               <Menu className="w-5 h-5" />
@@ -299,7 +329,7 @@ export function AppShell({
               <span className="hidden sm:inline text-stone-dim" aria-hidden="true">
                 /
               </span>
-              <span className="font-medium text-ivory">{VIEW_LABELS[activeView]}</span>
+              <span className="font-medium text-ivory truncate">{VIEW_LABELS[activeView]}</span>
             </div>
           </div>
 
@@ -308,21 +338,70 @@ export function AppShell({
             <button
               type="button"
               onClick={() => go(activeView === 'earn' ? 'redeem' : 'earn')}
-              className="px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3.5 sm:px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              {activeView === 'earn' ? 'Redeem tokens' : 'Claim a task'}
+              {activeView === 'earn' ? 'Redeem' : 'Claim task'}
             </button>
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-8 py-8">
-          {children}
-        </main>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain">
+          <main className="w-full max-w-[1160px] mx-auto px-3.5 sm:px-8 py-5 sm:py-8">
+            {children}
+          </main>
 
-        <footer className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 py-6 border-t border-line flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-stone-dim">
-          <span>The Molecular Standard · ℏ</span>
-          <span>Private household reward token; real money remains in your bank accounts.</span>
-        </footer>
+          <footer className="w-full max-w-[1160px] mx-auto px-3.5 sm:px-8 py-5 border-t border-line flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-stone-dim pb-6 lg:pb-6">
+            <span>The Molecular Standard · ℏ</span>
+            <span className="text-center sm:text-right">
+              Private household reward token; real money remains in your bank accounts.
+            </span>
+          </footer>
+        </div>
+
+        {/* Fixed Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="lg:hidden shrink-0 border-t border-line bg-panel/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-5 h-14">
+            {mobileTabs.map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => go(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+                    active ? 'text-gold-bright' : 'text-stone-dim hover:text-ivory'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon className="w-5 h-5" />
+                    {item.badge && item.badge > 0 ? (
+                      <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-gold text-obsidian font-mono text-[9px] font-bold flex items-center justify-center leading-none tabular-nums">
+                        {item.badge > 9 ? '9+' : item.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+                ['ledger', 'settings', 'guide', 'treasury'].includes(activeView)
+                  ? 'text-gold-bright'
+                  : 'text-stone-dim hover:text-ivory'
+              }`}
+            >
+              <MoreHorizontal className="w-5 h-5" />
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
       </div>
     </div>
   );

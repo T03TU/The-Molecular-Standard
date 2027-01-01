@@ -178,7 +178,7 @@ export function RedeemView({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg w-fit">
+        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg max-w-full overflow-x-auto">
           {([
             ['catalog', 'Reward catalog'],
             ['cashout', 'NZD cash-out'],
@@ -470,7 +470,7 @@ export function RedeemView({
             onClick={() => setSelectedReward(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-md border border-line-strong bg-panel rounded-xl p-6">
+          <div className="relative z-10 w-full max-w-md border border-line-strong bg-panel rounded-xl p-5 sm:p-6 max-h-[88dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-4 mb-4">
               <div>
                 <p className="text-xs text-gold uppercase tracking-wider mb-1">Confirm Redemption</p>

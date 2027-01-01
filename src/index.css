@@ -45,6 +45,28 @@
   color-scheme: dark;
 }
 
+[data-theme="forest"] {
+  --color-obsidian: #0b1410;
+  --color-panel: #12201a;
+  --color-panel-elevated: #182b23;
+  --color-panel-hover: #20382d;
+  --color-gold: #5fd496;
+  --color-gold-bright: #b6f0cf;
+  --color-gold-dim: #399968;
+  --color-ivory: #eaf4ee;
+  --color-stone: #9ab3a5;
+  --color-stone-dim: #6a8475;
+  --color-sage: #7be2ad;
+  --color-terracotta: #eb9387;
+  --color-line: rgba(95, 212, 150, 0.18);
+  --color-line-strong: rgba(95, 212, 150, 0.36);
+  --glow-color: rgba(57, 153, 104, 0.2);
+  --scroll-track: #0e1914;
+  --scroll-thumb: #244033;
+  --scroll-thumb-hover: #325947;
+  color-scheme: dark;
+}
+
 [data-theme="slate"] {
   --color-obsidian: #0d1117;
   --color-panel: #151b24;
@@ -111,6 +133,28 @@
   color-scheme: light;
 }
 
+[data-theme="blossom"] {
+  --color-obsidian: #fdf2f6;
+  --color-panel: #ffffff;
+  --color-panel-elevated: #f9e3ec;
+  --color-panel-hover: #f3d2e0;
+  --color-gold: #c93c74;
+  --color-gold-bright: #7d1943;
+  --color-gold-dim: #a82b5d;
+  --color-ivory: #2e1621;
+  --color-stone: #694555;
+  --color-stone-dim: #8a6475;
+  --color-sage: #1f6e49;
+  --color-terracotta: #b42f3d;
+  --color-line: rgba(168, 43, 93, 0.16);
+  --color-line-strong: rgba(168, 43, 93, 0.34);
+  --glow-color: rgba(201, 60, 116, 0.14);
+  --scroll-track: #f9e3ec;
+  --scroll-thumb: #e0b3c6;
+  --scroll-thumb-hover: #cb8ea8;
+  color-scheme: light;
+}
+
 @layer base {
   html,
   body {
@@ -120,7 +164,14 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: 0.01em;
-    min-height: 100vh;
+    min-height: 100%;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
     transition: background-color 180ms ease, color 180ms ease;
   }
 
@@ -133,6 +184,27 @@
     background-repeat: no-repeat;
   }
 
+  #root {
+    width: 100%;
+    max-width: 100vw;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  /* Prevent iOS/Android Chrome auto-zoom on form field focus while preserving sleek desktop sizing */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+
+    body {
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+  }
+
   ::selection {
     background-color: color-mix(in srgb, var(--color-gold) 28%, transparent);
     color: var(--color-gold-bright);
@@ -140,6 +212,14 @@
 
   input[type="range"] {
     accent-color: var(--color-gold);
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:focus-visible,

@@ -57,6 +57,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/households/$(householdId)/rewards/$(rewardId);
     }
 
+    function adminSecretPath(householdId, secretId) {
+      return /databases/$(database)/documents/households/$(householdId)/adminSecrets/$(secretId);
+    }
+
+    function isSafeUrlOrEmpty(val) {
+      return val is string && val.size() <= 300 && (val == '' || val.matches('^https?://.+'));
+    }
+
     function isHouseholdMember(householdId) {
       return isSignedIn() && exists(memberPath(householdId, request.auth.uid));
     }
@@ -269,7 +277,7 @@ service cloud.firestore {
         && d.status in ['pending', 'approved', 'rejected', 'cancelled']
         && isValidDateStr(d.date)
         && d.note is string && d.note.size() <= 300
-        && d.proofUrl is string && d.proofUrl.size() <= 300
+        && isSafeUrlOrEmpty(d.proofUrl)
         && d.photoData is string && d.photoData.size() <= 80000
         && d.amt is number && d.amt >= 0 && d.amt <= 1000000000
         && d.feePlk is number && d.feePlk >= 0 && d.feePlk <= 1000000000
@@ -359,8 +367,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existsAfter(memberPath(householdId, request.auth.uid))
         && getAfter(memberPath(householdId, request.auth.uid)).data.role == 'admin'
-        && existsAfter(invitePath(incoming().inviteCode))
-        && getAfter(invitePath(incoming().inviteCode)).data.householdId == householdId;
+        && (
+          (
+            incoming().inviteCode == 'ADMINONLY1'
+            && existsAfter(adminSecretPath(householdId, 'invite'))
+          ) || (
+            existsAfter(invitePath(incoming().inviteCode))
+            && getAfter(invitePath(incoming().inviteCode)).data.householdId == householdId
+          )
+        );
       allow update: if isVerified()
         && isValidId(householdId)
         && isValidHousehold(incoming(), householdId)
@@ -622,6 +637,29 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedByName', 'decisionNote', 'netCents', 'feeCents', 'sweptCents', 'updatedAt', 'decidedAt'])
             )
           );
+        allow delete: if false;
+      }
+
+      // Admin-only household secrets (e.g. active invite code)
+      match /adminSecrets/{secretId} {
+        allow get: if isValidId(householdId) && secretId == 'invite' && isHouseholdAdmin(householdId);
+        allow list: if false;
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && secretId == 'invite'
+          && incoming().keys().hasAll(['code', 'updatedAt'])
+          && incoming().keys().hasOnly(['code', 'updatedAt'])
+          && isValidCode(incoming().code)
+          && incoming().updatedAt == request.time
+          && (isHouseholdOwnerAfter(householdId) || isHouseholdAdmin(householdId));
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && secretId == 'invite'
+          && incoming().keys().hasAll(['code', 'updatedAt'])
+          && incoming().keys().hasOnly(['code', 'updatedAt'])
+          && isValidCode(incoming().code)
+          && incoming().updatedAt == request.time
+          && isHouseholdAdmin(householdId);
         allow delete: if false;
       }
     }

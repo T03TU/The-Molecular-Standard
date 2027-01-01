@@ -8,6 +8,7 @@ import {
   quoteCashout,
 } from '../lib/economy';
 import { friendlyFirestoreMessage } from '../lib/firebase';
+import { sanitizeSafeUrl } from '../lib/crypto';
 import { decideTransaction, seedSampleLedgerEntries } from '../lib/householdService';
 import { canCancelTransaction, hasPermission } from '../lib/rbac';
 import type {
@@ -193,45 +194,45 @@ export function DashboardView({
         )}
       </div>
 
-      {/* KPI Row — 4 balanced metrics, single elevation, tabular figures */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-2">Reward pool</p>
-          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+      {/* KPI Row — 2 compact cols on phone, 4 balanced cols on desktop */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Reward pool</p>
+          <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
             {formatNzd(economy.poolCents)}
           </p>
-          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
+          <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
             {formatQrk(economy.basePlk)} supply base
           </p>
         </div>
 
-        <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-2">Savings vault</p>
-          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+        <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Savings vault</p>
+          <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
             {formatNzd(economy.vaultCents)}
           </p>
-          <p className="text-xs text-stone-dim mt-2">
-            {household.sweep}% unclaimed sweep at close
+          <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 truncate">
+            {household.sweep}% sweep at close
           </p>
         </div>
 
-        <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-2">Your wallet</p>
-          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+        <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Your wallet</p>
+          <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
             ℏ {formatQrk(myBalPlk, false)}
           </p>
-          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
-            QRK · worth {formatNzd(myNzdCents)}
+          <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
+            QRK · {formatNzd(myNzdCents)}
             {myPendingPlk > 0 ? ` · ${formatQrk(myPendingPlk)} pending` : ''}
           </p>
         </div>
 
-        <div className="border border-line bg-panel rounded-xl p-5">
-          <p className="text-xs text-stone mb-2">Exchange rate</p>
-          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+        <div className="border border-line bg-panel rounded-xl p-4 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs text-stone mb-1.5 sm:mb-2">Exchange rate</p>
+          <p className="font-serif text-2xl sm:text-3xl text-gold-bright tabular-nums truncate">
             {formatNzd(economy.nclValueCents)}
           </p>
-          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
+          <p className="text-[11px] sm:text-xs text-stone-dim mt-1.5 sm:mt-2 font-mono tabular-nums truncate">
             per 1 NCL (100 QRK)
           </p>
         </div>
@@ -361,9 +362,9 @@ export function DashboardView({
                     <p className="text-sm text-stone leading-relaxed break-words">
                       {info.detail}
                     </p>
-                    {tx.proofUrl && (
+                    {sanitizeSafeUrl(tx.proofUrl) && (
                       <a
-                        href={tx.proofUrl}
+                        href={sanitizeSafeUrl(tx.proofUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright underline underline-offset-4"

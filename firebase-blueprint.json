@@ -150,7 +150,7 @@
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
         "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "note": { "type": "string", "maxLength": 300 },
-        "proofUrl": { "type": "string", "maxLength": 300 },
+        "proofUrl": { "type": "string", "maxLength": 300, "pattern": "^$|^https?://.+" },
         "photoData": { "type": "string", "maxLength": 80000 },
         "amt": { "type": "number" },
         "feePlk": { "type": "number" },
@@ -181,6 +181,16 @@
         "incTotal", "capex", "opex", "leftCents", "netCents", "feeCents", "sweptCents", "vaultCents",
         "decidedBy", "decidedByName", "decisionNote", "createdAt", "updatedAt"
       ]
+    },
+    "AdminSecret": {
+      "title": "AdminSecret",
+      "description": "Admin-only household configuration secret (active invite code) hidden from non-Admin Members.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "updatedAt"]
     }
   },
   "firestore": {
@@ -215,6 +225,10 @@
     "/households/{householdId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/LedgerTransaction" },
       "description": "Append-only shared household currency ledger."
+    },
+    "/households/{householdId}/adminSecrets/{secretId}": {
+      "schema": { "$ref": "#/entities/AdminSecret" },
+      "description": "Admin-only household secrets such as the active invite code."
     }
   }
 }

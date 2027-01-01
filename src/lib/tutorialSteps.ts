@@ -1,4 +1,5 @@
 import type { AppView } from '../types';
+import { hashLocalKey } from './crypto';
 
 export interface TutorialStep {
   id: string;
@@ -258,7 +259,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
 ];
 
 export function tutorialStorageKey(uid: string): string {
-  return `molecular-tutorial-done-v1:${uid}`;
+  return `molecular-tutorial-done-v2:${hashLocalKey(uid)}`;
 }
 
 export function hasCompletedTutorial(uid: string): boolean {

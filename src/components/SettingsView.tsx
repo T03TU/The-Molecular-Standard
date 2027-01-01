@@ -1,11 +1,13 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Check, Copy, ImagePlus, RefreshCw, Shield, Trash2, UserMinus } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, ImagePlus, RefreshCw, Shield, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
 import { MEMBER_COLORS, PLK_PER_QRK, formatNzd, formatQrk, shrinkProofImage } from '../lib/economy';
+import { maskEmail } from '../lib/crypto';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
   deleteReward,
   deleteTask,
+  fetchAdminInviteCode,
   leaveHousehold,
   removeHouseholdMember,
   rotateInviteCode,
@@ -16,7 +18,7 @@ import {
   updateMemberProfile,
   updateMemberRole,
 } from '../lib/householdService';
-import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
+import type { CustomThemeDefinition, ThemeId } from '../lib/theme';
 import {
   PERMISSION_MATRIX,
   ROLE_LABELS,
@@ -36,6 +38,7 @@ import { SCHEMA_LIMITS } from '../types';
 import { HOUSEHOLD_ICON_PRESETS, HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeStudio } from './ThemeStudio';
 
 interface SettingsViewProps {
   user: User;
@@ -45,8 +48,10 @@ interface SettingsViewProps {
   tasks: HouseholdTask[];
   rewards: HouseholdReward[];
   theme: ThemeId;
+  customThemes: CustomThemeDefinition[];
   initialTab?: SettingsTab;
-  onThemeChange: (next: ThemeId) => void;
+  onThemeChange: (next: ThemeId, overrideList?: CustomThemeDefinition[]) => void;
+  onCustomThemesChange: (next: CustomThemeDefinition[]) => void;
   onLeftHousehold: () => void;
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
@@ -68,8 +73,10 @@ export function SettingsView({
   tasks,
   rewards,
   theme,
+  customThemes,
   initialTab,
   onThemeChange,
+  onCustomThemesChange,
   onLeftHousehold,
   notify,
 }: SettingsViewProps) {
@@ -106,7 +113,32 @@ export function SettingsView({
   const [myAvatarData, setMyAvatarData] = useState(currentMember.avatarData || '');
   const [avatarLoading, setAvatarLoading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [showEmail, setShowEmail] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [adminInviteCode, setAdminInviteCode] = useState('');
+  const [inviteLoading, setInviteLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!canManageInvites) {
+      setAdminInviteCode('');
+      return;
+    }
+    setInviteLoading(true);
+    fetchAdminInviteCode(household, currentMember)
+      .then((code) => {
+        if (active) setAdminInviteCode(code);
+      })
+      .catch(() => {
+        if (active) setAdminInviteCode('');
+      })
+      .finally(() => {
+        if (active) setInviteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageInvites, household, currentMember]);
 
   // Household identity state
   const [hhName, setHhName] = useState(household.name);
@@ -220,11 +252,15 @@ export function SettingsView({
   }
 
   async function handleCopyInvite() {
+    if (!adminInviteCode) {
+      notify('Rotate the invite code to generate a new private code.', 'error');
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(household.inviteCode);
+      await navigator.clipboard.writeText(adminInviteCode);
       notify('Invite code copied.', 'gold');
     } catch {
-      notify(`Invite code: ${household.inviteCode}`, 'gold');
+      notify(`Invite code: ${adminInviteCode}`, 'gold');
     }
   }
 
@@ -232,7 +268,8 @@ export function SettingsView({
     setRotating(true);
     try {
       const code = await rotateInviteCode(household, currentMember);
-      notify(`New invite code created: ${code}`, 'sage');
+      setAdminInviteCode(code);
+      notify(`New private invite code created: ${code}`, 'sage');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
     } finally {
@@ -360,7 +397,7 @@ export function SettingsView({
           <h1 className="font-serif text-4xl text-gold-bright">Settings &amp; Roles</h1>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg w-fit flex-wrap">
+        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg max-w-full overflow-x-auto">
           {([
             ['household', 'Household'],
             ['profile', 'Profile'],
@@ -549,13 +586,16 @@ export function SettingsView({
                     <span className="text-ivory">{household.name}</span> as Members.
                   </p>
                   <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-                    <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                      {household.inviteCode}
+                    <span className="font-mono text-lg sm:text-xl tracking-[0.2em] text-gold-bright truncate">
+                      {inviteLoading
+                        ? '••••••••'
+                        : adminInviteCode || 'Rotate to generate'}
                     </span>
                     <button
                       type="button"
+                      disabled={!adminInviteCode}
                       onClick={handleCopyInvite}
-                      className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap disabled:opacity-40"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>Copy</span>
@@ -755,70 +795,45 @@ export function SettingsView({
             {myBio && (
               <p className="text-sm text-stone italic border-t border-line pt-3">“{myBio}”</p>
             )}
-            <p className="text-xs text-stone-dim border-t border-line pt-3">{user.email}</p>
+            <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
+              <span className="text-xs text-stone-dim font-mono truncate">
+                {showEmail ? user.email : maskEmail(user.email)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowEmail((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs text-gold hover:text-gold-bright cursor-pointer shrink-0"
+              >
+                {showEmail ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showEmail ? 'Hide' : 'Show'}</span>
+              </button>
+            </div>
+
+            <div className="border-t border-line pt-4 space-y-2">
+              <p className="text-xs font-medium text-gold flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Privacy &amp; Encryption</span>
+              </p>
+              <ul className="space-y-1.5 text-xs text-stone leading-relaxed">
+                <li>Your email address is locked to your account and never shared with other members.</li>
+                <li>Household data travels over TLS 1.3 and is encrypted at rest with AES-256.</li>
+                <li>Invite codes are cryptographically random and stored in an Admin-only vault.</li>
+                <li>Admins can export AES-256-GCM encrypted ledger backups from the Ledger tab.</li>
+              </ul>
+            </div>
           </div>
         </div>
       )}
 
       {/* APPLICATION THEME */}
       {tab === 'appearance' && (
-        <section className="space-y-4">
-          <div>
-            <h2 className="font-serif text-2xl text-gold-bright">Application theme</h2>
-            <p className="text-sm text-stone mt-1">
-              Choose a palette for this device. Changes apply immediately across every view.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {THEME_OPTIONS.map((opt) => {
-              const selected = theme === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    onThemeChange(opt.id);
-                    notify(`Switched theme to ${opt.name}.`, 'gold');
-                  }}
-                  className={`text-left border rounded-xl p-5 transition-colors cursor-pointer space-y-4 ${
-                    selected
-                      ? 'border-gold bg-panel-elevated'
-                      : 'border-line bg-panel hover:bg-panel-hover'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="font-serif text-2xl text-gold-bright leading-tight">
-                        {opt.name}
-                      </p>
-                      <p className="text-xs text-stone-dim capitalize mt-0.5">{opt.mode} theme</p>
-                    </div>
-                    {selected && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-gold">
-                        <Check className="w-4 h-4" />
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-stone leading-relaxed">{opt.subtitle}</p>
-                  <div className="flex items-center gap-2 pt-1">
-                    {[opt.swatches.bg, opt.swatches.panel, opt.swatches.accent, opt.swatches.text].map(
-                      (hex, i) => (
-                        <span
-                          key={`${opt.id}-${i}`}
-                          className="h-6 flex-1 rounded border border-black/15"
-                          style={{ backgroundColor: hex }}
-                          aria-hidden="true"
-                        />
-                      )
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        <ThemeStudio
+          theme={theme}
+          customThemes={customThemes}
+          onThemeChange={onThemeChange}
+          onCustomThemesChange={onCustomThemesChange}
+          notify={notify}
+        />
       )}
 
       {/* MEMBERS & RBAC */}
@@ -831,13 +846,16 @@ export function SettingsView({
                 Share this code so family or housemates can sign in with Google and join as Members.
               </p>
               <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-                <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                  {household.inviteCode}
+                <span className="font-mono text-lg sm:text-xl tracking-[0.2em] text-gold-bright truncate">
+                  {inviteLoading
+                    ? '••••••••'
+                    : adminInviteCode || 'Rotate to generate'}
                 </span>
                 <button
                   type="button"
+                  disabled={!adminInviteCode}
                   onClick={handleCopyInvite}
-                  className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap disabled:opacity-40"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>Copy</span>

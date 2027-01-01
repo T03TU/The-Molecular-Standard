@@ -28,7 +28,13 @@ import { TreasuryView } from './components/TreasuryView';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { deriveEconomy } from './lib/economy';
-import { applyTheme, getStoredTheme, type ThemeId } from './lib/theme';
+import {
+  applyTheme,
+  getCustomThemes,
+  getStoredTheme,
+  type CustomThemeDefinition,
+  type ThemeId,
+} from './lib/theme';
 import { hasPermission } from './lib/rbac';
 import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
 import {
@@ -68,6 +74,7 @@ function AppContent() {
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [householdReady, setHouseholdReady] = useState(false);
 
+  const [customThemes, setCustomThemes] = useState<CustomThemeDefinition[]>(() => getCustomThemes());
   const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('dashboard');
@@ -77,9 +84,16 @@ function AppContent() {
   const toastTimerRef = useRef<number | null>(null);
   const tutorialCheckedForUid = useRef<string>('');
 
-  const handleThemeChange = useCallback((next: ThemeId) => {
-    setTheme(next);
-    applyTheme(next);
+  const handleThemeChange = useCallback(
+    (next: ThemeId, overrideList?: CustomThemeDefinition[]) => {
+      setTheme(next);
+      applyTheme(next, overrideList ?? customThemes);
+    },
+    [customThemes]
+  );
+
+  const handleCustomThemesChange = useCallback((nextList: CustomThemeDefinition[]) => {
+    setCustomThemes(nextList);
   }, []);
 
   const handleCompleteTutorial = useCallback(() => {
@@ -397,7 +411,7 @@ function AppContent() {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-lg border text-sm shadow-xl max-w-[92vw] ${
+      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-lg border text-sm shadow-xl max-w-[92vw] ${
         toast.tone === 'error'
           ? 'bg-[#211614] border-terracotta/50 text-terracotta'
           : toast.tone === 'sage'
@@ -494,6 +508,7 @@ function AppContent() {
         pendingCount={pendingCount}
         pendingGoalsCount={pendingGoalsCount}
         theme={theme}
+        customThemes={customThemes}
         onThemeChange={handleThemeChange}
         onStartTutorial={() => setTutorialOpen(true)}
         onOpenHouseholdSettings={() => {
@@ -576,8 +591,10 @@ function AppContent() {
             tasks={tasks}
             rewards={rewards}
             theme={theme}
+            customThemes={customThemes}
             initialTab={settingsTab}
             onThemeChange={handleThemeChange}
+            onCustomThemesChange={handleCustomThemesChange}
             onLeftHousehold={handleLeftHousehold}
             notify={notify}
           />

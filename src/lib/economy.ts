@@ -6,6 +6,7 @@ import type {
   TaskLimit,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
+import { secureRandomString } from './crypto';
 
 /** Base denomination constants (matches the original Molecular Standard HTML) */
 export const PLK_PER_QRK = 100;
@@ -269,17 +270,13 @@ export function todayDateStr(): string {
 }
 
 export function makeId(prefix = 'id'): string {
-  const rnd = Math.random().toString(36).slice(2, 10);
+  const rnd = secureRandomString(10, 'abcdefghijklmnopqrstuvwxyz0123456789');
   return `${prefix}-${Date.now().toString(36)}-${rnd}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 export function generateInviteCode(len = 8): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < len; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+  return secureRandomString(len, chars);
 }
 
 export function getMemberColor(colorIndex: number): string {

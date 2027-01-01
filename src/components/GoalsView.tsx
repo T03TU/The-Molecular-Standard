@@ -544,7 +544,7 @@ export function GoalsView({
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg w-fit">
+        <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg max-w-full overflow-x-auto">
           {([
             ['all', 'All scopes'],
             ['personal', 'Personal'],
@@ -611,7 +611,7 @@ export function GoalsView({
       {/* Propose / Revise Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
-          <div className="w-full max-w-lg border border-line-strong bg-panel rounded-xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-lg border border-line-strong bg-panel rounded-xl p-5 sm:p-6 space-y-5 max-h-[88dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs text-gold uppercase tracking-wider font-medium">

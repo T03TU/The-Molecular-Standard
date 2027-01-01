@@ -23,8 +23,8 @@ export class ErrorBoundary extends Component<Props, State> {
     };
   }
 
-  public componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('Unhandled application error:', error, info);
+  public componentDidCatch(error: Error, _info: ErrorInfo): void {
+    console.error('Unhandled application error:', friendlyFirestoreMessage(error));
   }
 
   public render(): ReactNode {

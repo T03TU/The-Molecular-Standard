@@ -89,7 +89,7 @@ export function TutorialOverlay({
       aria-modal="true"
       aria-labelledby="tutorial-title"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col border border-line-strong bg-panel rounded-2xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[88dvh] flex flex-col border border-line-strong bg-panel rounded-2xl shadow-2xl overflow-hidden">
         {/* Progress bar */}
         <div className="h-1 w-full bg-obsidian">
           <div

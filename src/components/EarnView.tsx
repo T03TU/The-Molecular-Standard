@@ -145,15 +145,15 @@ export function EarnView({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-56">
             <Search className="w-4 h-4 text-stone-dim absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search tasks…"
-              className="bg-panel border border-line rounded-lg pl-9 pr-3 py-2 text-sm text-ivory placeholder:text-stone-dim w-48 sm:w-56"
+              className="w-full bg-panel border border-line rounded-lg pl-9 pr-3 py-2 text-sm text-ivory placeholder:text-stone-dim"
             />
           </div>
 
@@ -237,7 +237,7 @@ export function EarnView({
             onClick={() => setSelectedTask(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-lg border border-line-strong bg-panel rounded-xl p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
+          <div className="relative z-10 w-full max-w-lg border border-line-strong bg-panel rounded-xl p-5 sm:p-7 max-h-[88dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
                 <p className="text-xs text-gold uppercase tracking-wider mb-1">Submit Claim</p>
