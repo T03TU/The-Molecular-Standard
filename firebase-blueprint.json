@@ -15,6 +15,19 @@
       },
       "required": ["uid", "displayName", "email", "photoURL", "activeHouseholdId", "createdAt", "updatedAt"]
     },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Private index document linking a user to each household they belong to.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["householdId", "householdName", "role", "joinedAt", "updatedAt"]
+    },
     "InviteCode": {
       "title": "InviteCode",
       "description": "Lookup document mapping a short uppercase invite code to a household ID.",
@@ -197,6 +210,10 @@
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profiles isolated to the owner."
+    },
+    "/users/{uid}/memberships/{householdId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Private index of all households the user belongs to."
     },
     "/inviteCodes/{code}": {
       "schema": { "$ref": "#/entities/InviteCode" },

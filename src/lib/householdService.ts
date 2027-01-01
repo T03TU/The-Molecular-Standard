@@ -4,6 +4,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -61,6 +64,7 @@ import type {
   HouseholdIconType,
   HouseholdMember,
   HouseholdReward,
+  HouseholdSummary,
   HouseholdTask,
   InviteCodeDoc,
   LedgerTransaction,
@@ -68,6 +72,7 @@ import type {
   TaskLimit,
   TxStatus,
   TxType,
+  UserMembership,
   UserProfile,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
@@ -167,6 +172,114 @@ async function setActiveHouseholdOnUser(
       updatedAt: serverTimestamp(),
     });
   }
+}
+
+export async function saveUserMembership(
+  uid: string,
+  householdId: string,
+  householdName: string,
+  role: MemberRole
+): Promise<void> {
+  const cleanName = sanitizeStr(householdName, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX) || 'Household';
+  const ref = doc(db, 'users', uid, 'memberships', householdId);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      const prev = existing.data() as UserMembership;
+      if (prev.householdName === cleanName && prev.role === role) return;
+      await updateDoc(ref, {
+        householdName: cleanName,
+        role,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        householdId,
+        householdName: cleanName,
+        role,
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/memberships/${householdId}`);
+  }
+}
+
+export async function removeUserMembership(uid: string, householdId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'memberships', householdId));
+  } catch {
+    // Non-fatal cleanup if bookmark is already gone
+  }
+}
+
+export async function loadUserHouseholds(
+  user: User,
+  fallbackActiveHouseholdId?: string
+): Promise<HouseholdSummary[]> {
+  const ids = new Set<string>();
+  const bookmarkedIds = new Set<string>();
+
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', user.uid, 'memberships'), limit(20))
+    );
+    snap.docs.forEach((d) => {
+      const data = d.data() as UserMembership;
+      const id = data.householdId || d.id;
+      if (id) {
+        ids.add(id);
+        bookmarkedIds.add(id);
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/memberships`);
+  }
+
+  if (fallbackActiveHouseholdId && fallbackActiveHouseholdId.trim()) {
+    ids.add(fallbackActiveHouseholdId.trim());
+  }
+
+  if (ids.size === 0) return [];
+
+  const results = await Promise.all(
+    Array.from(ids).map(async (householdId): Promise<HouseholdSummary | null> => {
+      try {
+        const [hhSnap, memSnap] = await Promise.all([
+          getDoc(doc(db, 'households', householdId)),
+          getDoc(doc(db, 'households', householdId, 'members', user.uid)),
+        ]);
+
+        if (!hhSnap.exists() || !memSnap.exists()) {
+          if (bookmarkedIds.has(householdId)) {
+            await removeUserMembership(user.uid, householdId);
+          }
+          return null;
+        }
+
+        const household = hhSnap.data() as Household;
+        const member = memSnap.data() as HouseholdMember;
+
+        // Backfill legacy activeHouseholdId or keep bookmark name/role in sync
+        void saveUserMembership(user.uid, household.id, household.name, member.role).catch(() => {
+          // Ignore background bookmark sync errors
+        });
+
+        return { household, member };
+      } catch {
+        // User may have been removed or household deleted; drop stale bookmark
+        if (bookmarkedIds.has(householdId)) {
+          void removeUserMembership(user.uid, householdId);
+        }
+        return null;
+      }
+    })
+  );
+
+  return results
+    .filter((entry): entry is HouseholdSummary => entry !== null)
+    .sort((a, b) => a.household.name.localeCompare(b.household.name));
 }
 
 export async function createHousehold(
@@ -286,8 +399,9 @@ export async function createHousehold(
     handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/tasks`);
   }
 
-  // Update activeHouseholdId on the user profile LAST, after core household + admin membership are committed
+  // Update membership bookmark and activeHouseholdId LAST, after core household + admin membership are committed
   try {
+    await saveUserMembership(user.uid, householdId, cleanName, 'admin');
     await setActiveHouseholdOnUser(user, memberName, householdId);
     return householdId;
   } catch (err) {
@@ -355,8 +469,18 @@ export async function joinHouseholdByCode(
     }
   }
 
-  // Update activeHouseholdId on the user profile LAST, after membership is committed on the server
+  // Update membership bookmark and activeHouseholdId LAST, after membership is committed on the server
   try {
+    let role: MemberRole = 'member';
+    try {
+      const memSnap = await getDoc(memberRef);
+      if (memSnap.exists()) {
+        role = (memSnap.data() as HouseholdMember).role || 'member';
+      }
+    } catch {
+      // Keep default 'member' role
+    }
+    await saveUserMembership(user.uid, householdId, inviteData.householdName || 'Household', role);
     await setActiveHouseholdOnUser(user, memberName, householdId);
     return householdId;
   } catch (err) {
@@ -367,6 +491,7 @@ export async function joinHouseholdByCode(
 export async function leaveHousehold(user: User, householdId: string): Promise<void> {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'households', householdId, 'members', user.uid));
+  batch.delete(doc(db, 'users', user.uid, 'memberships', householdId));
   batch.update(doc(db, 'users', user.uid), {
     activeHouseholdId: '',
     updatedAt: serverTimestamp(),
@@ -831,6 +956,9 @@ export async function updateHouseholdSettings(
 
   try {
     await batch.commit();
+    if (cleanName !== household.name) {
+      void saveUserMembership(admin.uid, household.id, cleanName, admin.role).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `households/${household.id}`);
   }
@@ -1355,6 +1483,9 @@ export async function updateHouseholdIdentity(
 
   try {
     await batch.commit();
+    if (cleanName !== household.name) {
+      void saveUserMembership(admin.uid, household.id, cleanName, admin.role).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `households/${household.id}`);
   }

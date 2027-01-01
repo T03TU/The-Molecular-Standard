@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import {
+  ArrowLeftRight,
   BookOpen,
   Gift,
   GraduationCap,
   Landmark,
   LayoutDashboard,
   ListChecks,
+  Lock,
   LogOut,
   Menu,
   MoreHorizontal,
@@ -38,6 +40,8 @@ interface AppShellProps {
   onStartTutorial: () => void;
   onOpenHouseholdSettings?: () => void;
   onOpenProfileSettings?: () => void;
+  onSwitchHousehold: () => void;
+  onLockApp?: () => void;
   onNavigate: (view: AppView) => void;
   onSignOut: () => Promise<void>;
   children: ReactNode;
@@ -66,6 +70,8 @@ export function AppShell({
   onStartTutorial,
   onOpenHouseholdSettings,
   onOpenProfileSettings,
+  onSwitchHousehold,
+  onLockApp,
   onNavigate,
   onSignOut,
   children,
@@ -257,6 +263,17 @@ export function AppShell({
             type="button"
             onClick={() => {
               setMobileOpen(false);
+              onSwitchHousehold();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-gold-bright hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+            <span>Switch household</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
               onStartTutorial();
             }}
             className="w-full flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-gold-bright hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -275,13 +292,28 @@ export function AppShell({
               <Palette className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Theme</span>
             </button>
+            {onLockApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onLockApp();
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-stone hover:text-gold-bright hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                title="Lock app"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Lock</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onSignOut}
-              className="flex-1 flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-ivory hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-stone hover:text-ivory hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="Sign out"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span>Sign out</span>
+              <span className={onLockApp ? 'sr-only' : ''}>Sign out</span>
             </button>
           </div>
         </div>

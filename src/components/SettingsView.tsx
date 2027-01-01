@@ -38,6 +38,7 @@ import { SCHEMA_LIMITS } from '../types';
 import { HOUSEHOLD_ICON_PRESETS, HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AppLockSettingsCard } from './AppLockSettingsCard';
 import { ThemeStudio } from './ThemeStudio';
 
 interface SettingsViewProps {
@@ -53,6 +54,8 @@ interface SettingsViewProps {
   onThemeChange: (next: ThemeId, overrideList?: CustomThemeDefinition[]) => void;
   onCustomThemesChange: (next: CustomThemeDefinition[]) => void;
   onLeftHousehold: () => void;
+  onLockNow: () => void;
+  onLockConfigChanged: () => void;
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
@@ -78,6 +81,8 @@ export function SettingsView({
   onThemeChange,
   onCustomThemesChange,
   onLeftHousehold,
+  onLockNow,
+  onLockConfigChanged,
   notify,
 }: SettingsViewProps) {
   const canRenameIcon = hasPermission(currentMember, 'household:rename_icon');
@@ -821,6 +826,14 @@ export function SettingsView({
                 <li>Admins can export AES-256-GCM encrypted ledger backups from the Ledger tab.</li>
               </ul>
             </div>
+
+            <AppLockSettingsCard
+              uid={user.uid}
+              displayName={myName || currentMember.displayName}
+              onLockNow={onLockNow}
+              onLockConfigChanged={onLockConfigChanged}
+              notify={notify}
+            />
           </div>
         </div>
       )}

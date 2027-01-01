@@ -140,6 +140,17 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidUserMembership(d, householdId) {
+      return d.keys().hasAll(['householdId', 'householdName', 'role', 'joinedAt', 'updatedAt'])
+        && d.keys().hasOnly(['householdId', 'householdName', 'role', 'joinedAt', 'updatedAt'])
+        && d.householdId == householdId
+        && isValidId(d.householdId)
+        && d.householdName is string && d.householdName.size() >= 1 && d.householdName.size() <= 80
+        && d.role in ['admin', 'member']
+        && d.joinedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
     function isValidInviteCode(d, code) {
       return d.keys().hasAll(['code', 'householdId', 'householdName', 'createdBy', 'active', 'createdAt'])
         && d.keys().hasOnly(['code', 'householdId', 'householdName', 'createdBy', 'active', 'createdAt'])
@@ -325,6 +336,27 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeHouseholdId', 'updatedAt']);
       allow delete: if false;
+
+      // Private multi-household membership index isolated strictly to owner
+      match /memberships/{householdId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isVerified()
+          && isValidId(uid)
+          && isValidId(householdId)
+          && request.auth.uid == uid
+          && isValidUserMembership(incoming(), householdId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(uid)
+          && isValidId(householdId)
+          && request.auth.uid == uid
+          && isValidUserMembership(incoming(), householdId)
+          && incoming().householdId == existing().householdId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(householdId) && request.auth.uid == uid;
+      }
     }
 
     // ------------------------------------------------------------------

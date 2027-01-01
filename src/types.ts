@@ -37,6 +37,19 @@ export interface UserProfile {
   updatedAt?: Timestamp;
 }
 
+export interface UserMembership {
+  householdId: string;
+  householdName: string;
+  role: MemberRole;
+  joinedAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface HouseholdSummary {
+  household: Household;
+  member: HouseholdMember;
+}
+
 export interface InviteCodeDoc {
   code: string;
   householdId: string;

@@ -14,6 +14,7 @@ import {
   query,
 } from 'firebase/firestore';
 import { X } from 'lucide-react';
+import { AppLockScreen } from './components/AppLockScreen';
 import { AppShell } from './components/AppShell';
 import { AuthGate, Emblem } from './components/AuthGate';
 import { DashboardView } from './components/DashboardView';
@@ -21,22 +22,20 @@ import { EarnView } from './components/EarnView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GoalsView } from './components/GoalsView';
 import { GuideView } from './components/GuideView';
+import { HouseholdPicker } from './components/HouseholdPicker';
 import { LedgerView } from './components/LedgerView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { RedeemView } from './components/RedeemView';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { TreasuryView } from './components/TreasuryView';
 import { TutorialOverlay } from './components/TutorialOverlay';
-import { OfflineIndicator } from './components/OfflineIndicator';
-import { deriveEconomy } from './lib/economy';
 import {
-  applyTheme,
-  getCustomThemes,
-  getStoredTheme,
-  type CustomThemeDefinition,
-  type ThemeId,
-} from './lib/theme';
-import { hasPermission } from './lib/rbac';
-import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
+  AUTO_LOCK_HIDDEN_MS,
+  clearAppLock,
+  getAppLockConfig,
+  hasPromptedAppLock,
+} from './lib/appLock';
+import { deriveEconomy } from './lib/economy';
 import {
   OperationType,
   auth,
@@ -46,25 +45,46 @@ import {
   handleFirestoreError,
   testConnection,
 } from './lib/firebase';
-import { ensureUserProfile } from './lib/householdService';
+import { ensureUserProfile, loadUserHouseholds } from './lib/householdService';
+import { hasPermission } from './lib/rbac';
+import {
+  applyTheme,
+  getCustomThemes,
+  getStoredTheme,
+  type CustomThemeDefinition,
+  type ThemeId,
+} from './lib/theme';
+import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
 import type {
   AppView,
   Household,
   HouseholdGoal,
   HouseholdMember,
   HouseholdReward,
+  HouseholdSummary,
   HouseholdTask,
   LedgerTransaction,
   UserProfile,
 } from './types';
 
 type ToastTone = 'gold' | 'error' | 'sage';
+type AppLockState = 'none' | 'prompt-setup' | 'locked' | 'unlocked';
 
 function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+
+  // Quick unlock (biometrics / custom PIN) state
+  const [appLockState, setAppLockState] = useState<AppLockState>('none');
+  const [lockConfigVersion, setLockConfigVersion] = useState(0);
+  const hiddenAtRef = useRef<number | null>(null);
+
+  // Multi-household state: empty string shows HouseholdPicker after sign-in / unlock
+  const [selectedHouseholdId, setSelectedHouseholdId] = useState('');
+  const [userHouseholds, setUserHouseholds] = useState<HouseholdSummary[]>([]);
+  const [householdsLoading, setHouseholdsLoading] = useState(false);
 
   const [household, setHousehold] = useState<Household | null>(null);
   const [members, setMembers] = useState<HouseholdMember[]>([]);
@@ -83,6 +103,11 @@ function AppContent() {
   const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const tutorialCheckedForUid = useRef<string>('');
+
+  const lockConfigured = useMemo(() => {
+    void lockConfigVersion;
+    return user ? Boolean(getAppLockConfig(user.uid)) : false;
+  }, [user, lockConfigVersion]);
 
   const handleThemeChange = useCallback(
     (next: ThemeId, overrideList?: CustomThemeDefinition[]) => {
@@ -122,12 +147,15 @@ function AppContent() {
     };
   }, []);
 
-  // Auth state listener
+  // Auth state listener (persisted locally so phone users don't re-login via Google constantly)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       if (!u) {
         setProfile(null);
+        setSelectedHouseholdId('');
+        setUserHouseholds([]);
+        setAppLockState('none');
         setHousehold(null);
         setMembers([]);
         setGoals([]);
@@ -139,6 +167,17 @@ function AppContent() {
         setAuthLoading(false);
         return;
       }
+
+      // Always land on HouseholdPicker after sign-in / unlock
+      setSelectedHouseholdId('');
+      if (getAppLockConfig(u.uid)) {
+        setAppLockState('locked');
+      } else if (!hasPromptedAppLock(u.uid)) {
+        setAppLockState('prompt-setup');
+      } else {
+        setAppLockState('unlocked');
+      }
+
       setProfileLoading(true);
       try {
         const ensured = await ensureUserProfile(u);
@@ -152,7 +191,30 @@ function AppContent() {
     return () => unsub();
   }, [notify]);
 
-  // Live user profile listener (tracks activeHouseholdId across devices/tabs)
+  // Auto-relock after being hidden in the background for >= 60s
+  useEffect(() => {
+    if (!user) return;
+    function onVisibilityChange() {
+      if (!user) return;
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenAt = hiddenAtRef.current;
+      hiddenAtRef.current = null;
+      if (
+        hiddenAt &&
+        Date.now() - hiddenAt >= AUTO_LOCK_HIDDEN_MS &&
+        getAppLockConfig(user.uid)
+      ) {
+        setAppLockState('locked');
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [user]);
+
+  // Live user profile listener
   useEffect(() => {
     if (!user) return;
     const unsub = onSnapshot(
@@ -175,11 +237,28 @@ function AppContent() {
     return () => unsub();
   }, [user, notify]);
 
-  const activeHouseholdId = profile?.activeHouseholdId || '';
+  const refreshUserHouseholds = useCallback(async () => {
+    if (!user) return;
+    setHouseholdsLoading(true);
+    try {
+      const list = await loadUserHouseholds(user, profile?.activeHouseholdId);
+      setUserHouseholds(list);
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setHouseholdsLoading(false);
+    }
+  }, [user, profile?.activeHouseholdId, notify]);
+
+  // Load the user's household list whenever unlocked and viewing the HouseholdPicker
+  useEffect(() => {
+    if (!user || profileLoading || appLockState !== 'unlocked' || selectedHouseholdId) return;
+    void refreshUserHouseholds();
+  }, [user, profileLoading, appLockState, selectedHouseholdId, refreshUserHouseholds]);
 
   // Household data listeners (bounded limits for quota hygiene)
   useEffect(() => {
-    if (!user || !activeHouseholdId) {
+    if (!user || !selectedHouseholdId || appLockState !== 'unlocked') {
       setHousehold(null);
       setMembers([]);
       setGoals([]);
@@ -199,11 +278,10 @@ function AppContent() {
     };
 
     const unsubHousehold = onSnapshot(
-      doc(db, 'households', activeHouseholdId),
+      doc(db, 'households', selectedHouseholdId),
       (snap) => {
         if (cancelled) return;
         if (!snap.exists()) {
-          // Wait for server confirmation before treating a missing doc as deleted
           if (snap.metadata.fromCache) return;
           setHousehold(null);
           hhLoaded = true;
@@ -224,7 +302,7 @@ function AppContent() {
     );
 
     const unsubMembers = onSnapshot(
-      query(collection(db, 'households', activeHouseholdId, 'members'), limit(50)),
+      query(collection(db, 'households', selectedHouseholdId, 'members'), limit(50)),
       (snap) => {
         if (cancelled) return;
         if (snap.empty && snap.metadata.fromCache) return;
@@ -244,7 +322,7 @@ function AppContent() {
     );
 
     const unsubTasks = onSnapshot(
-      query(collection(db, 'households', activeHouseholdId, 'tasks'), limit(100)),
+      query(collection(db, 'households', selectedHouseholdId, 'tasks'), limit(100)),
       (snap) => {
         if (cancelled) return;
         const list = snap.docs
@@ -258,7 +336,7 @@ function AppContent() {
     );
 
     const unsubRewards = onSnapshot(
-      query(collection(db, 'households', activeHouseholdId, 'rewards'), limit(100)),
+      query(collection(db, 'households', selectedHouseholdId, 'rewards'), limit(100)),
       (snap) => {
         if (cancelled) return;
         const list = snap.docs
@@ -272,7 +350,7 @@ function AppContent() {
     );
 
     const unsubGoals = onSnapshot(
-      query(collection(db, 'households', activeHouseholdId, 'goals'), limit(100)),
+      query(collection(db, 'households', selectedHouseholdId, 'goals'), limit(100)),
       (snap) => {
         if (cancelled) return;
         const list = snap.docs
@@ -295,7 +373,7 @@ function AppContent() {
 
     const unsubTx = onSnapshot(
       query(
-        collection(db, 'households', activeHouseholdId, 'transactions'),
+        collection(db, 'households', selectedHouseholdId, 'transactions'),
         orderBy('createdAt', 'desc'),
         limit(200)
       ),
@@ -318,7 +396,7 @@ function AppContent() {
       unsubRewards();
       unsubTx();
     };
-  }, [user, activeHouseholdId, notify]);
+  }, [user, selectedHouseholdId, appLockState, notify]);
 
   const currentMember = useMemo(
     () => (user ? members.find((m) => m.uid === user.uid) ?? null : null),
@@ -341,13 +419,15 @@ function AppContent() {
 
   // Auto-launch guided tutorial once for first-time users entering a household
   useEffect(() => {
-    if (!user || !householdReady || !household || !currentMember) return;
+    if (!user || !householdReady || !household || !currentMember || appLockState !== 'unlocked') {
+      return;
+    }
     if (tutorialCheckedForUid.current === user.uid) return;
     tutorialCheckedForUid.current = user.uid;
     if (!hasCompletedTutorial(user.uid)) {
       setTutorialOpen(true);
     }
-  }, [user, householdReady, household, currentMember]);
+  }, [user, householdReady, household, currentMember, appLockState]);
 
   const economy = useMemo(() => {
     if (!household) return null;
@@ -382,30 +462,34 @@ function AppContent() {
     notify('Signed out.', 'gold');
   }
 
-  const handleHouseholdReady = useCallback(
-    (hhId: string) => {
-      setProfile((prev) =>
-        prev
-          ? { ...prev, activeHouseholdId: hhId }
-          : user
-          ? {
-              uid: user.uid,
-              displayName: user.displayName || user.email?.split('@')[0] || 'Member',
-              email: user.email || '',
-              photoURL: user.photoURL || '',
-              activeHouseholdId: hhId,
-            }
-          : null
-      );
-      setActiveView('dashboard');
-    },
-    [user]
-  );
+  async function handleSignOutResetLock() {
+    if (user) {
+      clearAppLock(user.uid);
+    }
+    await signOut(auth);
+    setActiveView('dashboard');
+    notify('Signed out. Sign in with Google to set a new PIN.', 'gold');
+  }
 
-  const handleLeftHousehold = useCallback(() => {
-    setProfile((prev) => (prev ? { ...prev, activeHouseholdId: '' } : prev));
+  const handleSelectHousehold = useCallback((hhId: string) => {
+    setSelectedHouseholdId(hhId);
     setActiveView('dashboard');
   }, []);
+
+  const handleSwitchHousehold = useCallback(() => {
+    setSelectedHouseholdId('');
+    setActiveView('dashboard');
+  }, []);
+
+  const handleLeftHousehold = useCallback(() => {
+    setSelectedHouseholdId('');
+    setActiveView('dashboard');
+  }, []);
+
+  const handleLockApp = useCallback(() => {
+    if (!user || !getAppLockConfig(user.uid)) return;
+    setAppLockState('locked');
+  }, [user]);
 
   const toastEl = toast && (
     <div
@@ -431,11 +515,11 @@ function AppContent() {
     </div>
   );
 
-  // 1. Auth loading or unauthenticated or no active household
+  // 1. Auth loading
   if (authLoading || (user && profileLoading && !profile)) {
     return (
       <>
-        <div className="min-h-screen bg-obsidian flex items-center justify-center p-6">
+        <div className="h-[100dvh] bg-obsidian flex items-center justify-center p-6">
           <div className="flex flex-col items-center gap-4">
             <Emblem size={88} className="opacity-85" />
             <p className="text-sm text-stone">Loading household treasury…</p>
@@ -446,15 +530,16 @@ function AppContent() {
     );
   }
 
-  if (!user || !activeHouseholdId) {
+  // 2. Unauthenticated Google sign-in screen
+  if (!user) {
     return (
       <>
         <AuthGate
-          user={user}
+          user={null}
           authLoading={false}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
-          onHouseholdReady={handleHouseholdReady}
+          onHouseholdReady={handleSelectHousehold}
           notify={notify}
         />
         {toastEl}
@@ -462,11 +547,59 @@ function AppContent() {
     );
   }
 
-  // 2. Hydrating household snapshot
+  // 3. First-time PIN setup or Biometric/PIN quick unlock screen
+  if (appLockState === 'prompt-setup' || appLockState === 'locked') {
+    const displayName =
+      profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
+    return (
+      <>
+        <AppLockScreen
+          key={appLockState}
+          uid={user.uid}
+          displayName={displayName}
+          mode={appLockState === 'prompt-setup' ? 'setup' : 'unlock'}
+          onUnlocked={() => {
+            setLockConfigVersion((v) => v + 1);
+            setAppLockState('unlocked');
+          }}
+          onSkipSetup={() => {
+            setLockConfigVersion((v) => v + 1);
+            setAppLockState('unlocked');
+          }}
+          onSignOutReset={handleSignOutResetLock}
+          notify={notify}
+        />
+        {toastEl}
+      </>
+    );
+  }
+
+  // 4. Multi-household landing picker (always shown on login/unlock and when switching households)
+  if (!selectedHouseholdId) {
+    return (
+      <>
+        <HouseholdPicker
+          user={user}
+          households={userHouseholds}
+          loading={householdsLoading}
+          lockConfigured={lockConfigured}
+          onRefresh={refreshUserHouseholds}
+          onSelectHousehold={handleSelectHousehold}
+          onLockApp={handleLockApp}
+          onSignOut={handleSignOut}
+          notify={notify}
+        />
+        <OfflineIndicator />
+        {toastEl}
+      </>
+    );
+  }
+
+  // 5. Hydrating selected household snapshot
   if (!householdReady) {
     return (
       <>
-        <div className="min-h-screen bg-obsidian flex items-center justify-center p-6">
+        <div className="h-[100dvh] bg-obsidian flex items-center justify-center p-6">
           <div className="w-full max-w-4xl space-y-6">
             <div className="h-8 w-56 rounded-lg bg-panel animate-pulse" />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -482,16 +615,19 @@ function AppContent() {
     );
   }
 
-  // 3. Household deleted or current user removed from members
+  // 6. Selected household deleted or user removed -> return to HouseholdPicker
   if (!household || !currentMember || !economy) {
     return (
       <>
-        <AuthGate
+        <HouseholdPicker
           user={user}
-          authLoading={false}
-          onSignIn={handleSignIn}
+          households={userHouseholds}
+          loading={householdsLoading}
+          lockConfigured={lockConfigured}
+          onRefresh={refreshUserHouseholds}
+          onSelectHousehold={handleSelectHousehold}
+          onLockApp={handleLockApp}
           onSignOut={handleSignOut}
-          onHouseholdReady={handleHouseholdReady}
           notify={notify}
         />
         {toastEl}
@@ -521,6 +657,8 @@ function AppContent() {
           setSettingsNavKey((k) => k + 1);
           setActiveView('settings');
         }}
+        onSwitchHousehold={handleSwitchHousehold}
+        onLockApp={lockConfigured ? handleLockApp : undefined}
         onNavigate={setActiveView}
         onSignOut={handleSignOut}
       >
@@ -596,6 +734,8 @@ function AppContent() {
             onThemeChange={handleThemeChange}
             onCustomThemesChange={handleCustomThemesChange}
             onLeftHousehold={handleLeftHousehold}
+            onLockNow={handleLockApp}
+            onLockConfigChanged={() => setLockConfigVersion((v) => v + 1)}
             notify={notify}
           />
         )}
