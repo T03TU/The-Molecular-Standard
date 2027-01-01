@@ -33,11 +33,19 @@ import {
   sanitizeSafeUrl,
   type EncryptedEnvelope,
 } from './crypto';
-import { assertPermission, canCancelTransaction, canDeleteGoal } from './rbac';
+import {
+  assertPermission,
+  canCancelPoolReset,
+  canCancelTransaction,
+  canDeleteGoal,
+  isSelfApprovalBlocked,
+} from './rbac';
 import {
   emitClaimOrRequestNotifications,
   emitGoalProposedNotifications,
   emitGoalVoteNotifications,
+  emitPoolResetDecisionNotifications,
+  emitPoolResetProposedNotifications,
   emitTransactionDecisionNotifications,
   emitTreasuryIncomeNotifications,
 } from './notificationService';
@@ -82,6 +90,7 @@ import type {
   LedgerTransaction,
   MemberRole,
   PaydayFrequency,
+  PoolResetProposal,
   TaskLimit,
   TxStatus,
   TxType,
@@ -902,6 +911,11 @@ export async function decideTransaction(
   }
 
   assertPermission(actor, 'transactions:approve', 'Only household Admins can approve or decline requests.');
+  if (isSelfApprovalBlocked(actor, tx)) {
+    throw new Error(
+      'You cannot approve or decline your own task claim, reward, cash-out, or transfer. A different Admin must review it.'
+    );
+  }
 
   let netCents = tx.netCents;
   let feeCents = tx.feeCents;
@@ -1270,7 +1284,7 @@ export async function seedSampleLedgerEntries(
   for (const t of sampleTasks) {
     const id = makeId('tx');
     batch.set(doc(db, 'households', household.id, 'transactions', id), {
-      ...emptyTxBase(id, 'earn', admin.uid, admin.displayName, 'approved', date),
+      ...emptyTxBase(id, 'earn', admin.uid, admin.displayName, 'pending', date),
       taskId: t.id,
       taskName: t.name,
       amt: t.amt,
@@ -1713,6 +1727,238 @@ export async function updateHouseholdIdentity(
     handleFirestoreError(err, OperationType.WRITE, `households/${household.id}`);
   }
 }
+
+export async function proposePoolReset(
+  household: Household,
+  proposer: HouseholdMember,
+  allMembers: HouseholdMember[],
+  economy: DerivedEconomy,
+  rationale: string,
+  hasOpenProposal: boolean
+): Promise<'proposed' | 'approved'> {
+  assertPermission(proposer, 'pool:reset_vote', 'Only household Admins can propose a pool reset.');
+  if (hasOpenProposal) {
+    throw new Error('There is already an active pool reset vote awaiting Admin decisions.');
+  }
+  const cleanRationale = sanitizeStr(rationale, SCHEMA_LIMITS.POOL_RESET_RATIONALE_MAX);
+  if (!cleanRationale) {
+    throw new Error('A clear rationale is required before proposing a pool reset.');
+  }
+  if (economy.poolCents <= 0) {
+    throw new Error('The reward pool is already at $0.00.');
+  }
+
+  const requiredApprovers = Array.from(
+    new Set([
+      proposer.uid,
+      ...allMembers.filter((m) => m.role === 'admin').map((m) => m.uid),
+    ])
+  ).slice(0, 50);
+
+  const resetId = makeId('pr');
+  const poolSnapshotCents = Math.max(0, Math.round(economy.poolCents));
+  const autoExecute = requiredApprovers.length === 1;
+
+  if (autoExecute) {
+    const ledgerTxId = makeId('tx');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'households', household.id, 'poolResets', resetId), {
+      id: resetId,
+      status: 'approved',
+      rationale: cleanRationale,
+      proposedBy: proposer.uid,
+      proposedByName: sanitizeStr(proposer.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Admin',
+      poolSnapshotCents,
+      requiredApprovers,
+      approvals: [proposer.uid],
+      rejections: [],
+      rejectionNote: '',
+      ledgerTxId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      executedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'households', household.id, 'transactions', ledgerTxId), {
+      ...emptyTxBase(ledgerTxId, 'pool_reset', proposer.uid, proposer.displayName, 'approved', todayDateStr()),
+      poolResetId: resetId,
+      leftCents: poolSnapshotCents,
+      note: cleanRationale,
+    });
+    try {
+      await batch.commit();
+      return 'approved';
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `households/${household.id}/poolResets/${resetId}`);
+    }
+  }
+
+  try {
+    await setDoc(doc(db, 'households', household.id, 'poolResets', resetId), {
+      id: resetId,
+      status: 'proposed',
+      rationale: cleanRationale,
+      proposedBy: proposer.uid,
+      proposedByName: sanitizeStr(proposer.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Admin',
+      poolSnapshotCents,
+      requiredApprovers,
+      approvals: [proposer.uid],
+      rejections: [],
+      rejectionNote: '',
+      ledgerTxId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${household.id}/poolResets/${resetId}`);
+  }
+
+  void emitPoolResetProposedNotifications(
+    household,
+    proposer,
+    resetId,
+    requiredApprovers,
+    poolSnapshotCents,
+    cleanRationale
+  );
+  return 'proposed';
+}
+
+export async function approvePoolReset(
+  household: Household,
+  proposal: PoolResetProposal,
+  voter: HouseholdMember,
+  economy: DerivedEconomy
+): Promise<'proposed' | 'approved'> {
+  assertPermission(voter, 'pool:reset_vote', 'Only household Admins can vote on pool resets.');
+  if (proposal.status !== 'proposed') {
+    throw new Error('This pool reset proposal is no longer open for voting.');
+  }
+  if (!proposal.requiredApprovers.includes(voter.uid)) {
+    throw new Error('You are not on the Admin voter roster for this proposal.');
+  }
+  if (proposal.approvals.includes(voter.uid)) {
+    throw new Error('You have already approved this pool reset proposal.');
+  }
+
+  const nextApprovals = Array.from(new Set([...proposal.approvals, voter.uid]));
+  const isUnanimous = proposal.requiredApprovers.every((uid) => nextApprovals.includes(uid));
+  const resetRef = doc(db, 'households', household.id, 'poolResets', proposal.id);
+
+  if (isUnanimous) {
+    const clearedCents = Math.max(0, Math.round(economy.poolCents));
+    const ledgerTxId = makeId('tx');
+    const batch = writeBatch(db);
+    batch.update(resetRef, {
+      approvals: nextApprovals,
+      status: 'approved',
+      ledgerTxId,
+      executedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'households', household.id, 'transactions', ledgerTxId), {
+      ...emptyTxBase(ledgerTxId, 'pool_reset', voter.uid, voter.displayName, 'approved', todayDateStr()),
+      poolResetId: proposal.id,
+      leftCents: clearedCents,
+      note: sanitizeStr(proposal.rationale, SCHEMA_LIMITS.NOTE_MAX),
+      decisionNote: sanitizeStr(
+        `Unanimous Admin approval (${nextApprovals.length}/${proposal.requiredApprovers.length})`,
+        SCHEMA_LIMITS.DECISION_NOTE_MAX
+      ),
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `households/${household.id}/poolResets/${proposal.id}`);
+    }
+    void emitPoolResetDecisionNotifications(
+      household,
+      voter,
+      proposal.id,
+      proposal.requiredApprovers,
+      'approved',
+      clearedCents,
+      proposal.rationale
+    );
+    return 'approved';
+  }
+
+  try {
+    await updateDoc(resetRef, {
+      approvals: nextApprovals,
+      status: 'proposed',
+      updatedAt: serverTimestamp(),
+    });
+    return 'proposed';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/poolResets/${proposal.id}`);
+  }
+}
+
+export async function declinePoolReset(
+  household: Household,
+  proposal: PoolResetProposal,
+  voter: HouseholdMember,
+  note = ''
+): Promise<void> {
+  assertPermission(voter, 'pool:reset_vote', 'Only household Admins can vote on pool resets.');
+  if (proposal.status !== 'proposed') {
+    throw new Error('This pool reset proposal is no longer open for voting.');
+  }
+  if (!proposal.requiredApprovers.includes(voter.uid)) {
+    throw new Error('You are not on the Admin voter roster for this proposal.');
+  }
+
+  const nextRejections = Array.from(new Set([...proposal.rejections, voter.uid]));
+  const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.DECISION_NOTE_MAX);
+  try {
+    await updateDoc(doc(db, 'households', household.id, 'poolResets', proposal.id), {
+      rejections: nextRejections,
+      status: 'rejected',
+      rejectionNote: cleanNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/poolResets/${proposal.id}`);
+  }
+  void emitPoolResetDecisionNotifications(
+    household,
+    voter,
+    proposal.id,
+    proposal.requiredApprovers,
+    'rejected',
+    proposal.poolSnapshotCents,
+    proposal.rationale,
+    cleanNote
+  );
+}
+
+export async function cancelPoolReset(
+  household: Household,
+  proposal: PoolResetProposal,
+  actor: HouseholdMember
+): Promise<void> {
+  if (!canCancelPoolReset(actor, proposal)) {
+    throw new Error('Only the proposing Admin can cancel an open pool reset proposal.');
+  }
+  try {
+    await updateDoc(doc(db, 'households', household.id, 'poolResets', proposal.id), {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/poolResets/${proposal.id}`);
+  }
+  void emitPoolResetDecisionNotifications(
+    household,
+    actor,
+    proposal.id,
+    proposal.requiredApprovers,
+    'cancelled',
+    proposal.poolSnapshotCents,
+    proposal.rationale
+  );
+}
+
 
 
 

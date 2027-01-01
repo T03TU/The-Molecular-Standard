@@ -78,6 +78,7 @@ export function computeNextPaydayDate(lastDateStr: string, frequency: PaydayFreq
 
 export interface CurrentPayCycleSummary {
   lastCloseTx: LedgerTransaction | null;
+  lastPoolResetTx: LedgerTransaction | null;
   cycleStartDate: string | null;
   cycleDeposits: LedgerTransaction[];
   cycleAdhoc: LedgerTransaction[];
@@ -98,10 +99,12 @@ export function deriveCurrentCycle(
     .sort((a, b) => txTimeMs(a) - txTimeMs(b) || a.id.localeCompare(b.id));
 
   let lastCloseIdx = -1;
+  let lastPoolResetTx: LedgerTransaction | null = null;
   let lastPaydayTx: LedgerTransaction | null = null;
   for (let i = 0; i < approved.length; i++) {
     const t = approved[i];
     if (t.type === 'close') lastCloseIdx = i;
+    if (t.type === 'pool_reset') lastPoolResetTx = t;
     if (t.type === 'deposit') lastPaydayTx = t;
   }
 
@@ -121,6 +124,7 @@ export function deriveCurrentCycle(
 
   return {
     lastCloseTx,
+    lastPoolResetTx,
     cycleStartDate: lastCloseTx?.date ?? null,
     cycleDeposits,
     cycleAdhoc,
@@ -276,6 +280,10 @@ export function deriveEconomy(
         break;
       case 'vault':
         vaultCents -= t.vaultCents;
+        break;
+      case 'pool_reset':
+        // Clears only the currency pool to $0.00; earned balances, vault, and redeemedPlk stay intact.
+        poolCents = 0;
         break;
       case 'rule':
         break;

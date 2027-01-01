@@ -81,6 +81,7 @@ import type {
   HouseholdTask,
   LedgerTransaction,
   NotificationPreferences,
+  PoolResetProposal,
   UserProfile,
 } from './types';
 
@@ -109,6 +110,7 @@ function AppContent() {
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
   const [rewards, setRewards] = useState<HouseholdReward[]>([]);
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
+  const [poolResets, setPoolResets] = useState<PoolResetProposal[]>([]);
   const [householdReady, setHouseholdReady] = useState(false);
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -382,6 +384,7 @@ function AppContent() {
       setTasks([]);
       setRewards([]);
       setTransactions([]);
+      setPoolResets([]);
       setHouseholdReady(false);
       return;
     }
@@ -519,6 +522,34 @@ function AppContent() {
     () => (user ? members.find((m) => m.uid === user.uid) ?? null : null),
     [members, user]
   );
+
+  // Admin-only real-time listener for unanimous pool reset proposals
+  const canViewPoolResets = hasPermission(currentMember, 'pool:reset_vote');
+  useEffect(() => {
+    if (!user || !selectedHouseholdId || appLockState !== 'unlocked' || !canViewPoolResets) {
+      setPoolResets([]);
+      return;
+    }
+    let cancelled = false;
+    const unsubResets = onSnapshot(
+      query(
+        collection(db, 'households', selectedHouseholdId, 'poolResets'),
+        orderBy('createdAt', 'desc'),
+        limit(25)
+      ),
+      (snap) => {
+        if (cancelled) return;
+        setPoolResets(snap.docs.map((d) => d.data() as PoolResetProposal));
+      },
+      (err) => {
+        if (!cancelled) notify(friendlyFirestoreMessage(err), 'error');
+      }
+    );
+    return () => {
+      cancelled = true;
+      unsubResets();
+    };
+  }, [user, selectedHouseholdId, appLockState, canViewPoolResets, notify]);
 
   // Guard admin-only routes if role changes dynamically
   useEffect(() => {
@@ -838,6 +869,7 @@ function AppContent() {
             goals={goals}
             tasks={tasks}
             transactions={transactions}
+            poolResets={poolResets}
             onNavigate={setActiveView}
             notify={notify}
           />
@@ -887,6 +919,7 @@ function AppContent() {
             members={members}
             economy={economy}
             transactions={transactions}
+            poolResets={poolResets}
             notify={notify}
           />
         )}

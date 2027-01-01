@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Calendar, PlusCircle } from 'lucide-react';
+import { Calendar, Check, Clock, PlusCircle, RotateCcw, X } from 'lucide-react';
 import {
   PAYDAY_FREQUENCY_OPTIONS,
   deriveCurrentCycle,
@@ -13,19 +13,24 @@ import { CurrencyValue } from './CurrencyValue';
 import { DualCurrencyInput } from './DualCurrencyInput';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
+  approvePoolReset,
+  cancelPoolReset,
+  declinePoolReset,
+  proposePoolReset,
   submitAdhocIncome,
   submitCycleClose,
   submitPaydayDeposit,
   submitVaultWithdrawal,
   updatePaydayFrequency,
 } from '../lib/householdService';
-import { hasPermission } from '../lib/rbac';
+import { canCancelPoolReset, canVoteOnPoolReset, hasPermission } from '../lib/rbac';
 import type {
   DerivedEconomy,
   Household,
   HouseholdMember,
   LedgerTransaction,
   PaydayFrequency,
+  PoolResetProposal,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
 
@@ -35,6 +40,7 @@ interface TreasuryViewProps {
   members: HouseholdMember[];
   economy: DerivedEconomy;
   transactions: LedgerTransaction[];
+  poolResets: PoolResetProposal[];
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
@@ -44,6 +50,7 @@ export function TreasuryView({
   members,
   economy,
   transactions,
+  poolResets,
   notify,
 }: TreasuryViewProps) {
   const today = todayDateStr();
@@ -88,6 +95,30 @@ export function TreasuryView({
   const [vaultAmt, setVaultAmt] = useState('');
   const [vaultWhy, setVaultWhy] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
+
+  // Pool reset voting state
+  const [resetRationale, setResetRationale] = useState('');
+  const [resetDeclineNote, setResetDeclineNote] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+
+  const memberByUid = useMemo(() => {
+    const map = new Map<string, HouseholdMember>();
+    for (const m of members) map.set(m.uid, m);
+    return map;
+  }, [members]);
+
+  const adminMembers = useMemo(
+    () => members.filter((m) => m.role === 'admin'),
+    [members]
+  );
+  const activePoolReset = useMemo(
+    () => poolResets.find((p) => p.status === 'proposed') ?? null,
+    [poolResets]
+  );
+  const pastPoolResets = useMemo(
+    () => poolResets.filter((p) => p.status !== 'proposed').slice(0, 5),
+    [poolResets]
+  );
 
   const incCents = Math.round((Number(incTotal) || 0) * 100);
   const capexCents = Math.round((Number(capex) || 0) * 100);
@@ -280,6 +311,95 @@ export function TreasuryView({
     } finally {
       setVaultBusy(false);
     }
+  }
+
+  async function handleProposePoolReset(e: FormEvent) {
+    e.preventDefault();
+    if (!resetRationale.trim()) {
+      notify('Please provide a rationale for resetting the pool.', 'error');
+      return;
+    }
+    if (economy.poolCents <= 0) {
+      notify('The reward pool is already at $0.00.', 'error');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const outcome = await proposePoolReset(
+        household,
+        currentMember,
+        members,
+        economy,
+        resetRationale,
+        Boolean(activePoolReset)
+      );
+      setResetRationale('');
+      notify(
+        outcome === 'approved'
+          ? 'Reward pool reset to $0.00. Member balances and vault are unchanged.'
+          : 'Pool reset proposed. Waiting for all Admins to vote.',
+        outcome === 'approved' ? 'sage' : 'gold'
+      );
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleApprovePoolReset(proposal: PoolResetProposal) {
+    setResetBusy(true);
+    try {
+      const outcome = await approvePoolReset(household, proposal, currentMember, economy);
+      setResetDeclineNote('');
+      notify(
+        outcome === 'approved'
+          ? 'Unanimous approval reached — reward pool reset to $0.00.'
+          : 'Your approval has been recorded. Waiting for remaining Admins.',
+        'sage'
+      );
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleDeclinePoolReset(proposal: PoolResetProposal) {
+    setResetBusy(true);
+    try {
+      await declinePoolReset(household, proposal, currentMember, resetDeclineNote);
+      setResetDeclineNote('');
+      notify('Pool reset proposal declined. Reward pool remains unchanged.', 'gold');
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleCancelPoolReset(proposal: PoolResetProposal) {
+    setResetBusy(true);
+    try {
+      await cancelPoolReset(household, proposal, currentMember);
+      notify('Pool reset proposal cancelled.', 'gold');
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  function formatResetDate(proposal: PoolResetProposal): string {
+    const src = proposal.executedAt ?? proposal.createdAt;
+    if (src && typeof src.toDate === 'function') {
+      return src.toDate().toLocaleDateString('en-NZ', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    }
+    return 'Recent';
   }
 
   const freqChanged = Boolean(selectedFreq && selectedFreq !== household.paydayFrequency);
@@ -841,6 +961,245 @@ export function TreasuryView({
               {vaultBusy ? 'Recording…' : 'Record withdrawal'}
             </button>
           </form>
+
+          {/* Unanimous Admin Pool Reset */}
+          <section
+            aria-labelledby="pool-reset-heading"
+            className="border border-line bg-panel rounded-xl p-6 space-y-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-terracotta shrink-0" />
+                  <h2 id="pool-reset-heading" className="font-serif text-2xl text-gold-bright">
+                    Reset reward pool
+                  </h2>
+                </div>
+                <span className="font-mono text-xs text-stone tabular-nums whitespace-nowrap">
+                  <CurrencyValue cents={economy.poolCents} prefer="nzd" /> → $0.00
+                </span>
+              </div>
+              <p className="text-sm text-stone leading-relaxed">
+                Clears only the actual currency pool to $0.00. Earned member balances, the savings
+                vault, and the cycle redeemed counter remain untouched.
+                {adminMembers.length > 1
+                  ? ` Requires unanimous approval from all ${adminMembers.length} Admins.`
+                  : ' Because you are the only Admin, submitting executes immediately.'}
+              </p>
+              {cycle.lastPoolResetTx && (
+                <p className="text-xs text-stone-dim pt-1">
+                  Last reset: {formatShortDate(cycle.lastPoolResetTx.date)} ·{' '}
+                  <span className="font-mono tabular-nums">
+                    <CurrencyValue cents={cycle.lastPoolResetTx.leftCents} prefer="nzd" />
+                  </span>{' '}
+                  cleared
+                </p>
+              )}
+            </div>
+
+            {activePoolReset ? (
+              <div className="pt-4 border-t border-line space-y-4">
+                <div className="space-y-1.5">
+                  <p className="text-xs text-stone-dim">
+                    Proposed by <span className="text-ivory">{activePoolReset.proposedByName}</span>
+                    {' · '}
+                    {formatResetDate(activePoolReset)}
+                    {' · '}
+                    <span className="font-mono tabular-nums text-terracotta">
+                      {activePoolReset.approvals.length}/{activePoolReset.requiredApprovers.length} approved
+                    </span>
+                  </p>
+                  <p className="text-sm text-ivory leading-relaxed break-words">
+                    “{activePoolReset.rationale}”
+                  </p>
+                  <p className="text-xs text-stone-dim">
+                    Pool at proposal:{' '}
+                    <span className="font-mono tabular-nums text-stone">
+                      <CurrencyValue cents={activePoolReset.poolSnapshotCents} prefer="nzd" />
+                    </span>
+                    {' · '}Live pool to clear:{' '}
+                    <span className="font-mono tabular-nums text-terracotta">
+                      <CurrencyValue cents={economy.poolCents} prefer="nzd" />
+                    </span>
+                  </p>
+                </div>
+
+                {/* Admin voter breakdown */}
+                <ul className="divide-y divide-line/60 border-t border-b border-line/60">
+                  {activePoolReset.requiredApprovers.map((uid) => {
+                    const m = memberByUid.get(uid);
+                    const label = m?.displayName || (uid === activePoolReset.proposedBy ? activePoolReset.proposedByName : 'Admin');
+                    const approved = activePoolReset.approvals.includes(uid);
+                    const rejected = activePoolReset.rejections.includes(uid);
+                    return (
+                      <li
+                        key={uid}
+                        className="py-2 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <span className="text-ivory truncate">
+                          {label}
+                          {uid === currentMember.uid ? ' (you)' : ''}
+                        </span>
+                        {approved ? (
+                          <span className="inline-flex items-center gap-1 text-sage whitespace-nowrap">
+                            <Check className="w-3.5 h-3.5" />
+                            Approved
+                          </span>
+                        ) : rejected ? (
+                          <span className="inline-flex items-center gap-1 text-terracotta whitespace-nowrap">
+                            <X className="w-3.5 h-3.5" />
+                            Declined
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-gold whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5" />
+                            Waiting
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {canVoteOnPoolReset(currentMember, activePoolReset) && (
+                  <div className="space-y-3">
+                    <input
+                      type="text"
+                      maxLength={SCHEMA_LIMITS.DECISION_NOTE_MAX}
+                      value={resetDeclineNote}
+                      onChange={(e) => setResetDeclineNote(e.target.value)}
+                      placeholder="Optional note if declining…"
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-xs text-ivory placeholder:text-stone-dim"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => handleApprovePoolReset(activePoolReset)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-terracotta text-obsidian text-xs font-semibold rounded-lg hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>
+                          {activePoolReset.approvals.length + 1 >= activePoolReset.requiredApprovers.length
+                            ? 'Approve & reset pool'
+                            : 'Approve reset'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => handleDeclinePoolReset(activePoolReset)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 border border-line-strong text-stone hover:text-terracotta text-xs rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Decline</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!canVoteOnPoolReset(currentMember, activePoolReset) &&
+                  activePoolReset.approvals.includes(currentMember.uid) && (
+                    <p className="text-xs text-sage">
+                      You have approved this proposal. Waiting for the remaining Admin votes.
+                    </p>
+                  )}
+
+                {canCancelPoolReset(currentMember, activePoolReset) && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={resetBusy}
+                      onClick={() => handleCancelPoolReset(activePoolReset)}
+                      className="text-xs text-stone hover:text-terracotta transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      Cancel proposal
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleProposePoolReset} className="space-y-3 pt-2 border-t border-line">
+                <div>
+                  <div className="flex items-baseline justify-between gap-2 mb-1">
+                    <label htmlFor="poolResetRationale" className="text-xs text-stone">
+                      Rationale (required)
+                    </label>
+                    <span className="font-mono text-[11px] text-stone-dim tabular-nums">
+                      {resetRationale.length}/{SCHEMA_LIMITS.POOL_RESET_RATIONALE_MAX}
+                    </span>
+                  </div>
+                  <textarea
+                    id="poolResetRationale"
+                    rows={2}
+                    required
+                    maxLength={SCHEMA_LIMITS.POOL_RESET_RATIONALE_MAX}
+                    value={resetRationale}
+                    onChange={(e) => setResetRationale(e.target.value)}
+                    placeholder="Explain why the currency pool is being reset to $0.00…"
+                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory placeholder:text-stone-dim resize-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={resetBusy || economy.poolCents <= 0 || !resetRationale.trim()}
+                  className="px-5 py-2.5 border border-terracotta/50 text-terracotta text-sm font-medium rounded-lg hover:bg-terracotta hover:text-obsidian transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {resetBusy
+                    ? 'Submitting…'
+                    : adminMembers.length > 1
+                    ? 'Propose pool reset'
+                    : 'Reset pool to $0.00'}
+                </button>
+              </form>
+            )}
+
+            {pastPoolResets.length > 0 && (
+              <div className="pt-4 border-t border-line space-y-2">
+                <p className="text-xs text-stone font-medium">Recent pool reset votes</p>
+                <ul className="divide-y divide-line/60">
+                  {pastPoolResets.map((pr) => {
+                    const tone =
+                      pr.status === 'approved'
+                        ? 'text-sage'
+                        : pr.status === 'rejected'
+                        ? 'text-terracotta'
+                        : 'text-stone-dim';
+                    const statusLabel =
+                      pr.status === 'approved'
+                        ? 'Executed'
+                        : pr.status === 'rejected'
+                        ? 'Declined'
+                        : 'Cancelled';
+                    return (
+                      <li key={pr.id} className="py-2.5 space-y-0.5 text-xs">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="text-stone-dim font-mono tabular-nums">
+                            {formatResetDate(pr)} · {pr.proposedByName}
+                          </span>
+                          <span className={`${tone} whitespace-nowrap`}>
+                            {statusLabel}
+                            {pr.status === 'approved' ? (
+                              <>
+                                {' · '}
+                                <span className="font-mono tabular-nums">
+                                  <CurrencyValue cents={pr.poolSnapshotCents} prefer="nzd" />
+                                </span>
+                              </>
+                            ) : null}
+                          </span>
+                        </div>
+                        <p className="text-ivory/90 break-words">“{pr.rationale}”</p>
+                        {pr.rejectionNote && (
+                          <p className="text-stone-dim break-words">Note: {pr.rejectionNote}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </section>
         </div>
       </div>
     </div>

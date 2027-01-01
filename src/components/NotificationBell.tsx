@@ -22,7 +22,12 @@ import {
   notificationTimeMs,
   resolveNotificationPriority,
 } from '../lib/notificationService';
-import { canVoteOnGoal, hasPermission } from '../lib/rbac';
+import {
+  canDecideTransaction,
+  canVoteOnGoal,
+  hasPermission,
+  isSelfApprovalBlocked,
+} from '../lib/rbac';
 import type {
   AppNotification,
   AppView,
@@ -386,7 +391,8 @@ export function NotificationBell({
                   canApproveTx
                     ? txMap.get(n.referenceId)
                     : undefined;
-                const canActTx = Boolean(matchedTx && matchedTx.status === 'pending');
+                const canActTx = Boolean(matchedTx && canDecideTransaction(currentMember, matchedTx));
+                const selfBlockedTx = Boolean(matchedTx && isSelfApprovalBlocked(currentMember, matchedTx));
 
                 const matchedGoal =
                   sameHousehold &&
@@ -495,6 +501,11 @@ export function NotificationBell({
                           Decline
                         </button>
                       </div>
+                    )}
+                    {selfBlockedTx && !canActTx && (
+                      <p className="mt-2 text-[11px] text-gold">
+                        Requires a different Admin to review
+                      </p>
                     )}
 
                     {canActGoal && matchedGoal && (

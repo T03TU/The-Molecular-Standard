@@ -3,6 +3,8 @@ import type {
   HouseholdMember,
   LedgerTransaction,
   MemberRole,
+  PoolResetProposal,
+  TxType,
 } from '../types';
 
 /**
@@ -26,6 +28,7 @@ export type Permission =
   | 'goals:propose'
   | 'goals:vote'
   | 'goals:moderate'
+  | 'pool:reset_vote'
   | 'profile:manage_own'
   | 'sample:seed';
 
@@ -50,6 +53,7 @@ const ADMIN_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'rewards:manage',
   'ledger:export',
   'goals:moderate',
+  'pool:reset_vote',
   'sample:seed',
 ]);
 
@@ -110,6 +114,15 @@ export const PERMISSION_MATRIX: ReadonlyArray<PermissionMatrixEntry> = [
     category: 'Economy & Treasury',
     admin: true,
     member: false,
+    note: 'Admins cannot approve or decline their own tasks, rewards, cash-outs, or transfers.',
+  },
+  {
+    permission: 'pool:reset_vote',
+    label: 'Propose & vote to reset the reward pool to $0.00',
+    category: 'Economy & Treasury',
+    admin: true,
+    member: false,
+    note: 'Requires unanimous approval from all Admins and a written rationale. Keeps member balances and vault intact.',
   },
   {
     permission: 'transactions:submit',
@@ -214,6 +227,39 @@ export function assertPermission(
   }
 }
 
+export const PEER_REVIEWED_TX_TYPES: ReadonlySet<TxType> = new Set<TxType>([
+  'earn',
+  'reward',
+  'cashout',
+  'transfer',
+]);
+
+export function isPeerReviewedTxType(type: TxType): boolean {
+  return PEER_REVIEWED_TX_TYPES.has(type);
+}
+
+export function isSelfApprovalBlocked(
+  actor: Pick<HouseholdMember, 'uid' | 'role'> | null | undefined,
+  tx: Pick<LedgerTransaction, 'by' | 'type' | 'status'>
+): boolean {
+  if (!actor || tx.status !== 'pending') return false;
+  return (
+    hasPermission(actor, 'transactions:approve') &&
+    isPeerReviewedTxType(tx.type) &&
+    tx.by === actor.uid
+  );
+}
+
+export function canDecideTransaction(
+  actor: Pick<HouseholdMember, 'uid' | 'role'> | null | undefined,
+  tx: Pick<LedgerTransaction, 'by' | 'type' | 'status'>
+): boolean {
+  if (!actor || tx.status !== 'pending') return false;
+  if (!hasPermission(actor, 'transactions:approve')) return false;
+  if (isPeerReviewedTxType(tx.type) && tx.by === actor.uid) return false;
+  return true;
+}
+
 export function canCancelTransaction(
   member: Pick<HouseholdMember, 'uid' | 'role'> | null | undefined,
   tx: Pick<LedgerTransaction, 'by' | 'status'>
@@ -260,4 +306,24 @@ export function canLogGoalProgress(
     (goal.status === 'active' || goal.status === 'completed') &&
     (goal.scope === 'shared' || goal.ownerUid === member.uid)
   );
+}
+
+export function canVoteOnPoolReset(
+  actor: Pick<HouseholdMember, 'uid' | 'role'> | null | undefined,
+  proposal: Pick<PoolResetProposal, 'status' | 'requiredApprovers' | 'approvals'>
+): boolean {
+  if (!actor || !hasPermission(actor, 'pool:reset_vote')) return false;
+  return (
+    proposal.status === 'proposed' &&
+    proposal.requiredApprovers.includes(actor.uid) &&
+    !proposal.approvals.includes(actor.uid)
+  );
+}
+
+export function canCancelPoolReset(
+  actor: Pick<HouseholdMember, 'uid' | 'role'> | null | undefined,
+  proposal: Pick<PoolResetProposal, 'status' | 'proposedBy'>
+): boolean {
+  if (!actor || !hasPermission(actor, 'pool:reset_vote')) return false;
+  return proposal.status === 'proposed' && proposal.proposedBy === actor.uid;
 }

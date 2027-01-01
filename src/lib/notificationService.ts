@@ -1019,3 +1019,123 @@ export async function evaluateUserReminders(args: {
     }
   }
 }
+
+export async function emitPoolResetProposedNotifications(
+  household: Pick<Household, 'id' | 'name'>,
+  proposer: HouseholdMember,
+  resetId: string,
+  requiredAdminUids: string[],
+  poolSnapshotCents: number,
+  rationale: string
+): Promise<void> {
+  const recipients = requiredAdminUids.filter((uid) => uid !== proposer.uid);
+  if (recipients.length === 0) return;
+
+  await Promise.allSettled(
+    recipients.map((adminUid) =>
+      deliverNotification({
+        id: `poolreset-prop-${resetId}-${adminUid}`,
+        userId: adminUid,
+        householdId: household.id,
+        householdName: household.name,
+        category: 'treasury',
+        notificationType: 'transaction_approval',
+        title: 'Pool reset vote requested',
+        message: `${proposer.displayName} proposed resetting the ${formatNzd(
+          poolSnapshotCents
+        )} reward pool to $0.00. Rationale: “${rationale}”`,
+        referenceId: resetId,
+        referenceType: 'household',
+        requiresAction: true,
+        actionStatus: 'pending',
+        actionUrl: 'treasury',
+        priority: 'critical',
+        actorUid: proposer.uid,
+        actorName: proposer.displayName,
+        amountCents: poolSnapshotCents,
+      })
+    )
+  );
+}
+
+export async function emitPoolResetDecisionNotifications(
+  household: Pick<Household, 'id' | 'name'>,
+  actor: HouseholdMember,
+  resetId: string,
+  requiredAdminUids: string[],
+  outcome: 'approved' | 'rejected' | 'cancelled',
+  clearedCents: number,
+  rationale: string,
+  note = ''
+): Promise<void> {
+  // Mark pending vote notifications resolved for all admins
+  await Promise.allSettled(
+    requiredAdminUids.map(async (adminUid) => {
+      if (adminUid === actor.uid) {
+        await resolveOwnNotificationAction(
+          adminUid,
+          `poolreset-prop-${resetId}-${adminUid}`,
+          outcome
+        );
+        return;
+      }
+      try {
+        await updateDoc(
+          doc(db, 'users', adminUid, 'notifications', safeNotifId(`poolreset-prop-${resetId}-${adminUid}`)),
+          {
+            actionStatus: outcome,
+            updatedAt: serverTimestamp(),
+          }
+        );
+      } catch {
+        // Non-fatal if notification doc doesn't exist
+      }
+    })
+  );
+
+  const others = requiredAdminUids.filter((uid) => uid !== actor.uid);
+  if (others.length === 0) return;
+
+  const title =
+    outcome === 'approved'
+      ? 'Reward pool reset to $0.00'
+      : outcome === 'rejected'
+      ? 'Pool reset proposal declined'
+      : 'Pool reset proposal cancelled';
+
+  const message =
+    outcome === 'approved'
+      ? `All Admins approved resetting the pool (${formatNzd(
+          clearedCents
+        )} cleared to $0.00). Member balances and vault unchanged. Rationale: “${rationale}”`
+      : outcome === 'rejected'
+      ? `${actor.displayName} declined the pool reset proposal${
+          note ? ` · “${note}”` : '.'
+        } Pool balance remains unchanged.`
+      : `${actor.displayName} cancelled the open pool reset proposal.`;
+
+  await Promise.allSettled(
+    others.map((adminUid) =>
+      deliverNotification({
+        id: `poolreset-${outcome}-${resetId}-${adminUid}`,
+        userId: adminUid,
+        householdId: household.id,
+        householdName: household.name,
+        category: 'treasury',
+        notificationType: 'transaction_status_update',
+        title,
+        message,
+        referenceId: resetId,
+        referenceType: 'household',
+        requiresAction: false,
+        actionStatus: outcome,
+        actionUrl: outcome === 'approved' ? 'ledger' : 'treasury',
+        priority: outcome === 'approved' ? 'high' : 'normal',
+        actorUid: actor.uid,
+        actorName: actor.displayName,
+        amountCents: outcome === 'approved' ? clearedCents : 0,
+      })
+    )
+  );
+}
+

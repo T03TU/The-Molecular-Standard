@@ -23,6 +23,7 @@ const TYPE_LABELS: Record<'all' | TxType, string> = {
   adhoc: 'Ad-hoc income',
   close: 'Cycle close',
   vault: 'Vault',
+  pool_reset: 'Pool reset',
   rule: 'Settings',
 };
 
@@ -188,6 +189,9 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
       );
     }
     if (tx.type === 'vault') return <CurrencyValue cents={tx.vaultCents} prefix="−" prefer="nzd" />;
+    if (tx.type === 'pool_reset') {
+      return <CurrencyValue cents={tx.leftCents} prefix="−" suffix=" cleared" prefer="nzd" />;
+    }
     return '—';
   }
 
@@ -209,6 +213,8 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
         return 'Close pay cycle';
       case 'vault':
         return 'Vault withdrawal';
+      case 'pool_reset':
+        return 'Pool reset ($0.00)';
       default:
         return 'Rule change';
     }

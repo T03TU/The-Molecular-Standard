@@ -158,7 +158,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["deposit", "adhoc", "earn", "cashout", "reward", "transfer", "close", "vault", "rule"] },
+        "type": { "type": "string", "enum": ["deposit", "adhoc", "earn", "cashout", "reward", "transfer", "close", "vault", "rule", "pool_reset"] },
         "by": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "byName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
@@ -174,6 +174,7 @@
         "taskName": { "type": "string", "maxLength": 80 },
         "rewardId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "rewardTitle": { "type": "string", "maxLength": 80 },
+        "poolResetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "incTotal": { "type": "number" },
         "capex": { "type": "number" },
         "opex": { "type": "number" },
@@ -205,6 +206,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "updatedAt"]
+    },
+    "PoolResetProposal": {
+      "title": "PoolResetProposal",
+      "description": "Admin-only proposal to reset the household currency pool strictly to $0.00 after unanimous admin approval with mandatory rationale.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["proposed", "approved", "rejected", "cancelled"] },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "proposedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposedByName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "poolSnapshotCents": { "type": "number" },
+        "requiredApprovers": { "type": "array", "items": { "type": "string" } },
+        "approvals": { "type": "array", "items": { "type": "string" } },
+        "rejections": { "type": "array", "items": { "type": "string" } },
+        "rejectionNote": { "type": "string", "maxLength": 200 },
+        "ledgerTxId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "executedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "status", "rationale", "proposedBy", "proposedByName",
+        "poolSnapshotCents", "requiredApprovers", "approvals", "rejections",
+        "rejectionNote", "ledgerTxId", "createdAt", "updatedAt"
+      ]
     },
     "AppNotification": {
       "title": "AppNotification",
@@ -306,6 +333,10 @@
     "/households/{householdId}/adminSecrets/{secretId}": {
       "schema": { "$ref": "#/entities/AdminSecret" },
       "description": "Admin-only household secrets such as the active invite code."
+    },
+    "/households/{householdId}/poolResets/{resetId}": {
+      "schema": { "$ref": "#/entities/PoolResetProposal" },
+      "description": "Admin-only unanimous voting proposals for resetting the reward pool to $0.00."
     },
     "/users/{uid}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },

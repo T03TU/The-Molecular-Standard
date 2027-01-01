@@ -35,7 +35,12 @@ import {
   resolveNotificationPriority,
   saveNotificationPreferences,
 } from '../lib/notificationService';
-import { canVoteOnGoal, hasPermission } from '../lib/rbac';
+import {
+  canDecideTransaction,
+  canVoteOnGoal,
+  hasPermission,
+  isSelfApprovalBlocked,
+} from '../lib/rbac';
 import type {
   AppNotification,
   AppView,
@@ -415,7 +420,8 @@ export function NotificationsView({
       canApproveTx
         ? txMap.get(n.referenceId)
         : undefined;
-    const canActTx = Boolean(matchedTx && matchedTx.status === 'pending');
+    const canActTx = Boolean(matchedTx && canDecideTransaction(currentMember, matchedTx));
+    const selfBlockedTx = Boolean(matchedTx && isSelfApprovalBlocked(currentMember, matchedTx));
 
     const matchedGoal =
       sameHousehold &&
@@ -550,6 +556,11 @@ export function NotificationsView({
                   Decline
                 </button>
               </>
+            )}
+            {selfBlockedTx && !canActTx && (
+              <span className="text-xs text-gold">
+                Requires a different Admin to review
+              </span>
             )}
             {canActGoal && matchedGoal && (
               <button

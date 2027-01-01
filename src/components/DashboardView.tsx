@@ -11,7 +11,13 @@ import { CurrencyValue } from './CurrencyValue';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { sanitizeSafeUrl } from '../lib/crypto';
 import { decideTransaction, seedSampleLedgerEntries } from '../lib/householdService';
-import { canCancelTransaction, hasPermission } from '../lib/rbac';
+import {
+  canCancelTransaction,
+  canDecideTransaction,
+  canVoteOnPoolReset,
+  hasPermission,
+  isSelfApprovalBlocked,
+} from '../lib/rbac';
 import type {
   AppView,
   DerivedEconomy,
@@ -20,6 +26,7 @@ import type {
   HouseholdMember,
   HouseholdTask,
   LedgerTransaction,
+  PoolResetProposal,
 } from '../types';
 
 interface DashboardViewProps {
@@ -30,6 +37,7 @@ interface DashboardViewProps {
   goals: HouseholdGoal[];
   tasks: HouseholdTask[];
   transactions: LedgerTransaction[];
+  poolResets: PoolResetProposal[];
   onNavigate: (view: AppView) => void;
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
@@ -42,6 +50,7 @@ export function DashboardView({
   goals,
   tasks,
   transactions,
+  poolResets,
   onNavigate,
   notify,
 }: DashboardViewProps) {
@@ -50,6 +59,13 @@ export function DashboardView({
   const [seeding, setSeeding] = useState(false);
 
   const isAdmin = hasPermission(currentMember, 'transactions:approve');
+  const adminCount = members.filter((m) => m.role === 'admin').length;
+  const activePoolReset = isAdmin
+    ? poolResets.find((p) => p.status === 'proposed') ?? null
+    : null;
+  const needsMyPoolResetVote = activePoolReset
+    ? canVoteOnPoolReset(currentMember, activePoolReset)
+    : false;
   const canSeedSample = hasPermission(currentMember, 'sample:seed');
   const myBalPlk = economy.balances[currentMember.uid] ?? 0;
   const myPendingPlk = economy.pendingOutflows[currentMember.uid] ?? 0;
@@ -197,6 +213,12 @@ export function DashboardView({
           detail: tx.note || 'Approved purpose',
           value: <CurrencyValue cents={tx.vaultCents} prefix="−" />,
         };
+      case 'pool_reset':
+        return {
+          title: 'Pool reset',
+          detail: tx.note || 'Reward pool cleared to $0.00',
+          value: <CurrencyValue cents={tx.leftCents} prefix="−" prefer="nzd" />,
+        };
       default:
         return {
           title: 'Rule update',
@@ -336,6 +358,31 @@ export function DashboardView({
         )}
       </section>
 
+      {/* Active Pool Reset Vote Prompt (Admin only) */}
+      {activePoolReset && (
+        <section className="border border-terracotta/45 bg-panel rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs text-terracotta font-medium">
+              {needsMyPoolResetVote ? 'Action required · Pool reset vote' : 'Open pool reset vote'}
+              {' · '}
+              <span className="font-mono tabular-nums text-stone">
+                {activePoolReset.approvals.length}/{activePoolReset.requiredApprovers.length} admins approved
+              </span>
+            </p>
+            <p className="text-sm text-ivory break-words">
+              {activePoolReset.proposedByName} proposed resetting the reward pool to $0.00: “{activePoolReset.rationale}”
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('treasury')}
+            className="px-4 py-2 bg-panel-elevated border border-terracotta/50 text-gold-bright text-xs font-medium rounded-lg hover:bg-terracotta hover:text-obsidian transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            {needsMyPoolResetVote ? 'Review & vote' : 'View vote status'}
+          </button>
+        </section>
+      )}
+
       {/* Approval Queue (Admin review queue / Member own requests) */}
       <section>
         <div className="flex flex-wrap items-baseline justify-between gap-4 mb-4">
@@ -384,6 +431,8 @@ export function DashboardView({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {visiblePending.map((tx) => {
               const info = txSummary(tx);
+              const canDecide = canDecideTransaction(currentMember, tx);
+              const selfBlocked = isSelfApprovalBlocked(currentMember, tx);
               const canCancel = canCancelTransaction(currentMember, tx);
               const isBusy = busyId === tx.id;
               return (
@@ -429,7 +478,7 @@ export function DashboardView({
                   </div>
 
                   <div className="pt-3 border-t border-line space-y-3">
-                    {isAdmin && (
+                    {canDecide && (
                       <input
                         type="text"
                         maxLength={200}
@@ -442,7 +491,7 @@ export function DashboardView({
                       />
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      {isAdmin ? (
+                      {canDecide ? (
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -463,6 +512,11 @@ export function DashboardView({
                             <span>Decline</span>
                           </button>
                         </div>
+                      ) : selfBlocked ? (
+                        <span className="text-xs text-gold">
+                          Requires a different Admin to review
+                          {adminCount < 2 ? ' (promote a second Admin in Settings)' : ''}
+                        </span>
                       ) : (
                         <span className="text-xs text-stone-dim">Waiting for Admin approval</span>
                       )}
@@ -472,7 +526,7 @@ export function DashboardView({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleDecision(tx, 'cancelled')}
-                          className="text-xs text-stone hover:text-terracotta transition-colors cursor-pointer disabled:opacity-50"
+                          className="text-xs text-stone hover:text-terracotta transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                         >
                           Cancel request
                         </button>

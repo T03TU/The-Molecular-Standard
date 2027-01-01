@@ -12,8 +12,10 @@ export type TxType =
   | 'transfer'
   | 'close'
   | 'vault'
-  | 'rule';
+  | 'rule'
+  | 'pool_reset';
 export type TxStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+export type PoolResetStatus = 'proposed' | 'approved' | 'rejected' | 'cancelled';
 
 export type AppView =
   | 'dashboard'
@@ -162,6 +164,7 @@ export interface LedgerTransaction {
   taskName: string;
   rewardId: string;
   rewardTitle: string;
+  poolResetId?: string;
   incTotal: number; // cents
   capex: number; // cents
   opex: number; // cents
@@ -176,6 +179,23 @@ export interface LedgerTransaction {
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
   decidedAt?: Timestamp | null;
+}
+
+export interface PoolResetProposal {
+  id: string;
+  status: PoolResetStatus;
+  rationale: string;
+  proposedBy: string;
+  proposedByName: string;
+  poolSnapshotCents: number;
+  requiredApprovers: string[];
+  approvals: string[];
+  rejections: string[];
+  rejectionNote: string;
+  ledgerTxId: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+  executedAt?: Timestamp | null;
 }
 
 export interface DerivedEconomy {
@@ -220,6 +240,7 @@ export const SCHEMA_LIMITS = {
   GOAL_UNIT_MAX: 24,
   GOAL_REWARD_NOTE_MAX: 160,
   NOTE_MAX: 300,
+  POOL_RESET_RATIONALE_MAX: 300,
   PROOF_URL_MAX: 300,
   DECISION_NOTE_MAX: 200,
   PHOTO_DATA_MAX: 80000,

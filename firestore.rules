@@ -61,6 +61,18 @@ service cloud.firestore {
       return /databases/$(database)/documents/households/$(householdId)/adminSecrets/$(secretId);
     }
 
+    function poolResetPath(householdId, resetId) {
+      return /databases/$(database)/documents/households/$(householdId)/poolResets/$(resetId);
+    }
+
+    function txPath(householdId, txId) {
+      return /databases/$(database)/documents/households/$(householdId)/transactions/$(txId);
+    }
+
+    function isPeerReviewedTxType(txType) {
+      return txType in ['earn', 'reward', 'cashout', 'transfer'];
+    }
+
     function isSafeUrlOrEmpty(val) {
       return val is string && val.size() <= 300 && (val == '' || val.matches('^https?://.+'));
     }
@@ -277,13 +289,13 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
-          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle',
+          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle', 'poolResetId',
           'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
           'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt', 'decidedAt'
         ])
         && d.id == txId
         && isValidId(d.id)
-        && d.type in ['deposit', 'adhoc', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule']
+        && d.type in ['deposit', 'adhoc', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule', 'pool_reset']
         && isValidId(d.by)
         && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 60
         && d.status in ['pending', 'approved', 'rejected', 'cancelled']
@@ -299,6 +311,7 @@ service cloud.firestore {
         && d.taskName is string && d.taskName.size() <= 80
         && isValidOptId(d.rewardId)
         && d.rewardTitle is string && d.rewardTitle.size() <= 80
+        && (!('poolResetId' in d) || isValidOptId(d.poolResetId))
         && d.incTotal is number && d.incTotal >= 0 && d.incTotal <= 1000000000
         && d.capex is number && d.capex >= 0 && d.capex <= 1000000000
         && d.opex is number && d.opex >= 0 && d.opex <= 1000000000
@@ -313,6 +326,37 @@ service cloud.firestore {
         && d.createdAt is timestamp
         && d.updatedAt is timestamp
         && (!('decidedAt' in d) || d.decidedAt is timestamp || d.decidedAt == null);
+    }
+
+    function isValidPoolReset(d, resetId) {
+      return d.keys().hasAll([
+          'id', 'status', 'rationale', 'proposedBy', 'proposedByName',
+          'poolSnapshotCents', 'requiredApprovers', 'approvals', 'rejections',
+          'rejectionNote', 'ledgerTxId', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'status', 'rationale', 'proposedBy', 'proposedByName',
+          'poolSnapshotCents', 'requiredApprovers', 'approvals', 'rejections',
+          'rejectionNote', 'ledgerTxId', 'createdAt', 'updatedAt', 'executedAt'
+        ])
+        && d.id == resetId
+        && isValidId(d.id)
+        && d.status in ['proposed', 'approved', 'rejected', 'cancelled']
+        && d.rationale is string && d.rationale.size() >= 1 && d.rationale.size() <= 300
+        && isValidId(d.proposedBy)
+        && d.proposedByName is string && d.proposedByName.size() >= 1 && d.proposedByName.size() <= 60
+        && d.poolSnapshotCents is number && d.poolSnapshotCents >= 0 && d.poolSnapshotCents <= 1000000000
+        && d.requiredApprovers is list && d.requiredApprovers.size() >= 1 && d.requiredApprovers.size() <= 50
+        && d.requiredApprovers[0] is string
+        && d.approvals is list && d.approvals.size() <= 50
+        && (d.approvals.size() == 0 || d.approvals[0] is string)
+        && d.rejections is list && d.rejections.size() <= 50
+        && (d.rejections.size() == 0 || d.rejections[0] is string)
+        && d.rejectionNote is string && d.rejectionNote.size() <= 200
+        && isValidOptId(d.ledgerTxId)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp
+        && (!('executedAt' in d) || d.executedAt is timestamp || d.executedAt == null);
     }
 
     function isValidNotificationPrioritySetting(val) {
@@ -826,10 +870,21 @@ service cloud.firestore {
                   && incoming().note.size() >= 1
                 ) ||
                 (
-                  incoming().type == 'earn'
-                  && isValidId(incoming().taskId)
-                  && exists(taskPath(householdId, incoming().taskId))
-                  && incoming().amt == get(taskPath(householdId, incoming().taskId)).data.amt
+                  incoming().type == 'pool_reset'
+                  && incoming().status == 'approved'
+                  && incoming().amt == 0
+                  && incoming().feePlk == 0
+                  && incoming().netCents == 0
+                  && incoming().feeCents == 0
+                  && incoming().sweptCents == 0
+                  && incoming().vaultCents == 0
+                  && incoming().note.size() >= 1
+                  && ('poolResetId' in incoming())
+                  && isValidId(incoming().poolResetId)
+                  && existsAfter(poolResetPath(householdId, incoming().poolResetId))
+                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.status == 'approved'
+                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.ledgerTxId == txId
+                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.approvals.hasAll(getAfter(poolResetPath(householdId, incoming().poolResetId)).data.requiredApprovers)
                 )
               )
             )
@@ -861,7 +916,100 @@ service cloud.firestore {
               isHouseholdAdmin(householdId)
               && incoming().status in ['approved', 'rejected']
               && incoming().decidedBy == request.auth.uid
+              && (!isPeerReviewedTxType(existing().type) || existing().by != request.auth.uid)
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedByName', 'decisionNote', 'netCents', 'feeCents', 'sweptCents', 'updatedAt', 'decidedAt'])
+            )
+          );
+        allow delete: if false;
+      }
+
+      // Admin-only unanimous pool reset proposals
+      match /poolResets/{resetId} {
+        allow get: if isValidId(householdId) && isValidId(resetId) && isHouseholdAdmin(householdId);
+        allow list: if isValidId(householdId) && isHouseholdAdmin(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(resetId)
+          && isHouseholdAdmin(householdId)
+          && isValidPoolReset(incoming(), resetId)
+          && incoming().proposedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().requiredApprovers.hasAll([request.auth.uid])
+          && incoming().approvals.hasAll([request.auth.uid])
+          && incoming().approvals.size() == 1
+          && incoming().rejections.size() == 0
+          && (
+            (
+              incoming().status == 'proposed'
+              && incoming().requiredApprovers.size() >= 2
+              && incoming().ledgerTxId == ''
+            ) ||
+            (
+              incoming().status == 'approved'
+              && incoming().requiredApprovers.size() == 1
+              && isValidId(incoming().ledgerTxId)
+              && existsAfter(txPath(householdId, incoming().ledgerTxId))
+              && getAfter(txPath(householdId, incoming().ledgerTxId)).data.type == 'pool_reset'
+              && getAfter(txPath(householdId, incoming().ledgerTxId)).data.status == 'approved'
+              && getAfter(txPath(householdId, incoming().ledgerTxId)).data.poolResetId == resetId
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(resetId)
+          && isHouseholdAdmin(householdId)
+          && isValidPoolReset(incoming(), resetId)
+          && existing().status == 'proposed'
+          && incoming().id == existing().id
+          && incoming().proposedBy == existing().proposedBy
+          && incoming().proposedByName == existing().proposedByName
+          && incoming().rationale == existing().rationale
+          && incoming().poolSnapshotCents == existing().poolSnapshotCents
+          && incoming().requiredApprovers == existing().requiredApprovers
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Proposer cancels an open proposal
+            (
+              existing().proposedBy == request.auth.uid
+              && incoming().status == 'cancelled'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            // Required admin votes to approve (atomic tx batch on final unanimous approval)
+            (
+              request.auth.uid in existing().requiredApprovers
+              && incoming().rejections == existing().rejections
+              && request.auth.uid in incoming().approvals
+              && incoming().approvals.hasAll(existing().approvals)
+              && incoming().approvals.size() <= existing().approvals.size() + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly(['approvals', 'status', 'ledgerTxId', 'executedAt', 'updatedAt'])
+              && (
+                (
+                  !incoming().approvals.hasAll(existing().requiredApprovers)
+                  && incoming().status == 'proposed'
+                  && incoming().ledgerTxId == ''
+                ) ||
+                (
+                  incoming().approvals.hasAll(existing().requiredApprovers)
+                  && incoming().status == 'approved'
+                  && isValidId(incoming().ledgerTxId)
+                  && existsAfter(txPath(householdId, incoming().ledgerTxId))
+                  && getAfter(txPath(householdId, incoming().ledgerTxId)).data.type == 'pool_reset'
+                  && getAfter(txPath(householdId, incoming().ledgerTxId)).data.status == 'approved'
+                  && getAfter(txPath(householdId, incoming().ledgerTxId)).data.poolResetId == resetId
+                )
+              )
+            ) ||
+            // Any required admin declining rejects the unanimous proposal immediately
+            (
+              request.auth.uid in existing().requiredApprovers
+              && incoming().approvals == existing().approvals
+              && request.auth.uid in incoming().rejections
+              && incoming().rejections.hasAll(existing().rejections)
+              && incoming().status == 'rejected'
+              && incoming().ledgerTxId == ''
+              && incoming().diff(existing()).affectedKeys().hasOnly(['rejections', 'status', 'rejectionNote', 'updatedAt'])
             )
           );
         allow delete: if false;
