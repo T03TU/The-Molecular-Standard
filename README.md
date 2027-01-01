@@ -32,6 +32,13 @@ Real household money stays in your own bank accounts after mandatory CAPEX and O
   - Interactive walkthrough launched automatically for first-time users (and replayable anytime from the sidebar or **How It Works**), explaining every feature using **First Principles** and **Feynman Technique** examples.
 - **Append-Only Shared Ledger**
   - Searchable, filterable audit trail covering every pending, approved, declined, and cancelled entry. Admins can export full JSON backups.
+- **Installable Mobile App (PWA)**
+  - Supports home-screen installation via Chrome on Android/Desktop and Safari on iPhone/iPad, with bundled PNG & maskable icons, offline shell caching, and an in-app **Install app** button.
+
+### Installing on a Phone
+
+- **Android (Chrome):** Open the app's HTTPS URL directly in Chrome, then tap **Install app** in the sidebar / header / Settings (or open **⋮ → Install app / Add to Home screen**).
+- **iPhone / iPad (Safari or Chrome iOS 16.4+):** Tap **Share → Add to Home Screen → Add**.
 
 ---
 

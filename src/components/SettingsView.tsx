@@ -35,6 +35,7 @@ import type {
 import { SCHEMA_LIMITS } from '../types';
 import { HOUSEHOLD_ICON_PRESETS, HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   user: User;
@@ -536,54 +537,58 @@ export function SettingsView({
             )}
           </div>
 
-          <div className="lg:col-span-5 border border-line bg-panel rounded-xl p-6 space-y-4">
-            <h2 className="font-serif text-2xl text-gold-bright">
-              {canManageInvites ? 'Invite code' : 'Access & invitations'}
-            </h2>
-            {canManageInvites ? (
-              <>
-                <p className="text-sm text-stone">
-                  Share this code so family or housemates can join{' '}
-                  <span className="text-ivory">{household.name}</span> as Members.
-                </p>
-                <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-                  <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                    {household.inviteCode}
-                  </span>
+          <div className="lg:col-span-5 space-y-6">
+            <div className="border border-line bg-panel rounded-xl p-6 space-y-4">
+              <h2 className="font-serif text-2xl text-gold-bright">
+                {canManageInvites ? 'Invite code' : 'Access & invitations'}
+              </h2>
+              {canManageInvites ? (
+                <>
+                  <p className="text-sm text-stone">
+                    Share this code so family or housemates can join{' '}
+                    <span className="text-ivory">{household.name}</span> as Members.
+                  </p>
+                  <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
+                    <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
+                      {household.inviteCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyInvite}
+                      className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={handleCopyInvite}
-                    className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                    onClick={handleRotateInvite}
+                    disabled={rotating}
+                    className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy</span>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
+                  </button>
+                </>
+              ) : (
+                <div className="space-y-3 text-sm text-stone">
+                  <p>
+                    Your role is <span className="text-ivory font-medium">{ROLE_LABELS[currentMember.role]}</span>.
+                    Invitations and invite-code rotation are restricted to household Admins.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab('members')}
+                    className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer"
+                  >
+                    View role permissions
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleRotateInvite}
-                  disabled={rotating}
-                  className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
-                </button>
-              </>
-            ) : (
-              <div className="space-y-3 text-sm text-stone">
-                <p>
-                  Your role is <span className="text-ivory font-medium">{ROLE_LABELS[currentMember.role]}</span>.
-                  Invitations and invite-code rotation are restricted to household Admins.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setTab('members')}
-                  className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer"
-                >
-                  View role permissions
-                </button>
-              </div>
-            )}
+              )}
+            </div>
+
+            <PWAInstallButton variant="card" />
           </div>
         </div>
       )}

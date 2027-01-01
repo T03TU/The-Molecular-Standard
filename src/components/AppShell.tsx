@@ -19,6 +19,7 @@ import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
 import { ROLE_LABELS, hasPermission } from '../lib/rbac';
 import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AppShellProps {
   household: Household;
@@ -233,6 +234,7 @@ export function AppShell({
             <GraduationCap className="w-3.5 h-3.5 shrink-0" />
             <span>Guided tutorial</span>
           </button>
+          <PWAInstallButton variant="sidebar" onAfterClick={() => setMobileOpen(false)} />
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -301,13 +303,16 @@ export function AppShell({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => go(activeView === 'earn' ? 'redeem' : 'earn')}
-            className="px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {activeView === 'earn' ? 'Redeem tokens' : 'Claim a task'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
+            <button
+              type="button"
+              onClick={() => go(activeView === 'earn' ? 'redeem' : 'earn')}
+              className="px-4 py-2 bg-gold text-obsidian text-xs sm:text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {activeView === 'earn' ? 'Redeem tokens' : 'Claim a task'}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-8 py-8">

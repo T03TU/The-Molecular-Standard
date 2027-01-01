@@ -26,6 +26,7 @@ import { RedeemView } from './components/RedeemView';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { TreasuryView } from './components/TreasuryView';
 import { TutorialOverlay } from './components/TutorialOverlay';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { deriveEconomy } from './lib/economy';
 import { applyTheme, getStoredTheme, type ThemeId } from './lib/theme';
 import { hasPermission } from './lib/rbac';
@@ -591,6 +592,7 @@ function AppContent() {
         onNavigateView={setActiveView}
         onComplete={handleCompleteTutorial}
       />
+      <OfflineIndicator />
       {toastEl}
     </>
   );
