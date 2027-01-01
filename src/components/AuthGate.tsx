@@ -15,6 +15,8 @@ interface AuthGateProps {
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
+export const APP_LOGO_SRC = '/assets/aistudio/Molecular_Standard_1be19399.png';
+
 export function Emblem({ size = 220, className = '' }: { size?: number; className?: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
@@ -30,11 +32,11 @@ export function Emblem({ size = 220, className = '' }: { size?: number; classNam
   }
   return (
     <img
-      src="/molecular-emblem.webp"
-      alt="Gold Planck currency emblem with orbital rings"
+      src={APP_LOGO_SRC}
+      alt="The Molecular Standard logo"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`object-contain select-none ${className}`}
+      className={`object-cover rounded-full select-none ${className}`}
       style={{ width: size, height: size }}
     />
   );

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { AppView, Household, HouseholdMember } from '../types';
 import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
-import { Emblem } from './AuthGate';
+import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 
 interface AppShellProps {
@@ -28,6 +28,8 @@ interface AppShellProps {
   theme: ThemeId;
   onThemeChange: (next: ThemeId) => void;
   onStartTutorial: () => void;
+  onOpenHouseholdSettings?: () => void;
+  onOpenProfileSettings?: () => void;
   onNavigate: (view: AppView) => void;
   onSignOut: () => Promise<void>;
   children: ReactNode;
@@ -53,6 +55,8 @@ export function AppShell({
   theme,
   onThemeChange,
   onStartTutorial,
+  onOpenHouseholdSettings,
+  onOpenProfileSettings,
   onNavigate,
   onSignOut,
   children,
@@ -94,10 +98,18 @@ export function AppShell({
       <div className="px-5 py-5 border-b border-line flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => go('dashboard')}
-          className="flex items-center gap-3 text-left cursor-pointer min-w-0"
+          onClick={() => {
+            if (onOpenHouseholdSettings) {
+              onOpenHouseholdSettings();
+              setMobileOpen(false);
+            } else {
+              go('dashboard');
+            }
+          }}
+          title="Household name and icon settings"
+          className="flex items-center gap-3 text-left cursor-pointer min-w-0 hover:opacity-90 transition-opacity"
         >
-          <Emblem size={32} className="shrink-0" />
+          <HouseholdIcon household={household} size={34} className="shrink-0" />
           <div className="min-w-0">
             <p className="font-serif text-lg font-semibold text-gold-bright leading-tight truncate">
               Molecular Standard
@@ -152,7 +164,15 @@ export function AppShell({
       <div className="px-4 py-4 border-t border-line space-y-3">
         <button
           type="button"
-          onClick={() => go('settings')}
+          onClick={() => {
+            if (onOpenProfileSettings) {
+              onOpenProfileSettings();
+              setMobileOpen(false);
+            } else {
+              go('settings');
+            }
+          }}
+          title="Profile settings"
           className="w-full flex items-center gap-3 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
         >
           <MemberAvatar member={currentMember} size={34} />

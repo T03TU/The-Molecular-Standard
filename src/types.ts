@@ -46,6 +46,8 @@ export interface InviteCodeDoc {
   createdAt?: Timestamp;
 }
 
+export type HouseholdIconType = 'default' | 'preset' | 'custom';
+
 export interface Household {
   id: string;
   name: string;
@@ -55,6 +57,9 @@ export interface Household {
   feeCash: number; // 0..50 %
   feeXfer: number; // 0..50 %
   sweep: number; // 0..100 %
+  iconType?: HouseholdIconType;
+  iconPreset?: string;
+  iconData?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

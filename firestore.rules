@@ -127,7 +127,7 @@ service cloud.firestore {
 
     function isValidHousehold(d, householdId) {
       return d.keys().hasAll(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'iconType', 'iconPreset', 'iconData', 'createdAt', 'updatedAt'])
         && d.id == householdId
         && isValidId(d.id)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
@@ -137,6 +137,9 @@ service cloud.firestore {
         && d.feeCash is number && d.feeCash >= 0 && d.feeCash <= 50
         && d.feeXfer is number && d.feeXfer >= 0 && d.feeXfer <= 50
         && d.sweep is number && d.sweep >= 0 && d.sweep <= 100
+        && (!('iconType' in d) || d.iconType in ['default', 'preset', 'custom'])
+        && (!('iconPreset' in d) || (d.iconPreset is string && d.iconPreset.size() <= 32))
+        && (!('iconData' in d) || (d.iconData is string && d.iconData.size() <= 80000))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -346,7 +349,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'target', 'feeCash', 'feeXfer', 'sweep', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'target', 'feeCash', 'feeXfer', 'sweep', 'iconType', 'iconPreset', 'iconData', 'updatedAt'])
         && isHouseholdAdmin(householdId);
       allow delete: if false;
 

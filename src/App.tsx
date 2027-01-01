@@ -23,7 +23,7 @@ import { GoalsView } from './components/GoalsView';
 import { GuideView } from './components/GuideView';
 import { LedgerView } from './components/LedgerView';
 import { RedeemView } from './components/RedeemView';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { TreasuryView } from './components/TreasuryView';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { deriveEconomy } from './lib/economy';
@@ -69,6 +69,8 @@ function AppContent() {
   const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('dashboard');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('household');
+  const [settingsNavKey, setSettingsNavKey] = useState(0);
   const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const tutorialCheckedForUid = useRef<string>('');
@@ -485,6 +487,16 @@ function AppContent() {
         theme={theme}
         onThemeChange={handleThemeChange}
         onStartTutorial={() => setTutorialOpen(true)}
+        onOpenHouseholdSettings={() => {
+          setSettingsTab('household');
+          setSettingsNavKey((k) => k + 1);
+          setActiveView('settings');
+        }}
+        onOpenProfileSettings={() => {
+          setSettingsTab('profile');
+          setSettingsNavKey((k) => k + 1);
+          setActiveView('settings');
+        }}
         onNavigate={setActiveView}
         onSignOut={handleSignOut}
       >
@@ -546,6 +558,7 @@ function AppContent() {
         )}
         {activeView === 'settings' && (
           <SettingsView
+            key={`${settingsTab}-${settingsNavKey}`}
             user={user}
             household={household}
             currentMember={currentMember}
@@ -553,6 +566,7 @@ function AppContent() {
             tasks={tasks}
             rewards={rewards}
             theme={theme}
+            initialTab={settingsTab}
             onThemeChange={handleThemeChange}
             onLeftHousehold={handleLeftHousehold}
             notify={notify}

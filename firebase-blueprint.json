@@ -42,6 +42,9 @@
         "feeCash": { "type": "number", "description": "Cash-out fee percentage (0-50)" },
         "feeXfer": { "type": "number", "description": "Transfer burn fee percentage (0-50)" },
         "sweep": { "type": "number", "description": "Unclaimed pool sweep percentage to vault (0-100)" },
+        "iconType": { "type": "string", "enum": ["default", "preset", "custom"] },
+        "iconPreset": { "type": "string", "maxLength": 32 },
+        "iconData": { "type": "string", "maxLength": 80000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

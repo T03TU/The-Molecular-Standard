@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Check, Copy, ImagePlus, RefreshCw, Shield, Trash2, UserMinus } from 'lucide-react';
 import { MEMBER_COLORS, PLK_PER_QRK, formatNzd, formatQrk, shrinkProofImage } from '../lib/economy';
@@ -11,6 +11,7 @@ import {
   rotateInviteCode,
   saveReward,
   saveTask,
+  updateHouseholdIdentity,
   updateHouseholdSettings,
   updateMemberProfile,
   updateMemberRole,
@@ -19,12 +20,14 @@ import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
 import type {
   AvatarStyle,
   Household,
+  HouseholdIconType,
   HouseholdMember,
   HouseholdReward,
   HouseholdTask,
   TaskLimit,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
+import { HOUSEHOLD_ICON_PRESETS, HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 
 interface SettingsViewProps {
@@ -35,12 +38,20 @@ interface SettingsViewProps {
   tasks: HouseholdTask[];
   rewards: HouseholdReward[];
   theme: ThemeId;
+  initialTab?: SettingsTab;
   onThemeChange: (next: ThemeId) => void;
   onLeftHousehold: () => void;
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
-type SettingsTab = 'profile' | 'appearance' | 'members' | 'rules' | 'tasks' | 'rewards';
+export type SettingsTab =
+  | 'household'
+  | 'profile'
+  | 'appearance'
+  | 'members'
+  | 'rules'
+  | 'tasks'
+  | 'rewards';
 
 export function SettingsView({
   user,
@@ -50,12 +61,17 @@ export function SettingsView({
   tasks,
   rewards,
   theme,
+  initialTab,
   onThemeChange,
   onLeftHousehold,
   notify,
 }: SettingsViewProps) {
   const isAdmin = currentMember.role === 'admin';
-  const [tab, setTab] = useState<SettingsTab>('profile');
+  const [tab, setTab] = useState<SettingsTab>(initialTab || 'household');
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
 
   // Profile customization state
   const [myName, setMyName] = useState(currentMember.displayName);
@@ -69,13 +85,27 @@ export function SettingsView({
   const [savingProfile, setSavingProfile] = useState(false);
   const [rotating, setRotating] = useState(false);
 
-  // Rules state
+  // Household identity state
   const [hhName, setHhName] = useState(household.name);
+  const [hhIconType, setHhIconType] = useState<HouseholdIconType>(household.iconType || 'default');
+  const [hhIconPreset, setHhIconPreset] = useState(household.iconPreset || 'home');
+  const [hhIconData, setHhIconData] = useState(household.iconData || '');
+  const [hhIconLoading, setHhIconLoading] = useState(false);
+  const [savingIdentity, setSavingIdentity] = useState(false);
+
+  // Rules state
   const [targetQrk, setTargetQrk] = useState(String(household.target / PLK_PER_QRK));
   const [sweep, setSweep] = useState(String(household.sweep));
   const [feeCash, setFeeCash] = useState(String(household.feeCash));
   const [feeXfer, setFeeXfer] = useState(String(household.feeXfer));
   const [savingRules, setSavingRules] = useState(false);
+
+  useEffect(() => {
+    setHhName(household.name);
+    setHhIconType(household.iconType || 'default');
+    setHhIconPreset(household.iconPreset || 'home');
+    setHhIconData(household.iconData || '');
+  }, [household.name, household.iconType, household.iconPreset, household.iconData]);
 
   // Task form state
   const [editTaskId, setEditTaskId] = useState<string | undefined>();
@@ -128,6 +158,41 @@ export function SettingsView({
       notify(friendlyFirestoreMessage(err), 'error');
     } finally {
       setSavingProfile(false);
+    }
+  }
+
+  async function handleHouseholdIconUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setHhIconLoading(true);
+    try {
+      const compressed = await shrinkProofImage(file);
+      if (!compressed) {
+        notify('Could not process that image. Please try a smaller JPG or PNG.', 'error');
+        return;
+      }
+      setHhIconData(compressed);
+      setHhIconType('custom');
+    } finally {
+      setHhIconLoading(false);
+    }
+  }
+
+  async function handleSaveHouseholdIdentity(e: FormEvent) {
+    e.preventDefault();
+    setSavingIdentity(true);
+    try {
+      await updateHouseholdIdentity(household, currentMember, {
+        name: hhName,
+        iconType: hhIconType,
+        iconPreset: hhIconPreset,
+        iconData: hhIconData,
+      });
+      notify('Household name and icon updated.', 'sage');
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setSavingIdentity(false);
     }
   }
 
@@ -274,6 +339,7 @@ export function SettingsView({
 
         <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg w-fit flex-wrap">
           {([
+            ['household', 'Household'],
             ['profile', 'Profile'],
             ['appearance', 'Theme'],
             ['members', 'Members'],
@@ -298,6 +364,173 @@ export function SettingsView({
           ))}
         </div>
       </div>
+
+      {/* HOUSEHOLD IDENTITY (NAME & ICON) */}
+      {tab === 'household' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7 border border-line bg-panel rounded-xl p-6 space-y-6">
+            <div className="flex items-center gap-4 pb-5 border-b border-line">
+              <HouseholdIcon
+                household={{
+                  name: hhName || household.name,
+                  iconType: hhIconType,
+                  iconPreset: hhIconPreset,
+                  iconData: hhIconData,
+                }}
+                size={64}
+              />
+              <div className="min-w-0">
+                <h2 className="font-serif text-3xl text-gold-bright truncate">
+                  {hhName || household.name}
+                </h2>
+                <p className="text-xs text-stone-dim mt-0.5">
+                  {isAdmin
+                    ? 'Rename your household or change the icon shown to all members.'
+                    : 'Only household Admins can rename the household or change its icon.'}
+                </p>
+              </div>
+            </div>
+
+            {isAdmin ? (
+              <form onSubmit={handleSaveHouseholdIdentity} className="space-y-5">
+                <div>
+                  <label htmlFor="hhRename" className="block text-xs text-stone mb-1.5">
+                    Household name
+                  </label>
+                  <input
+                    id="hhRename"
+                    type="text"
+                    required
+                    maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
+                    value={hhName}
+                    onChange={(e) => setHhName(e.target.value)}
+                    placeholder="e.g. Home Treasury"
+                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory"
+                  />
+                </div>
+
+                <div className="space-y-3">
+                  <p className="text-xs text-stone">Household icon</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHhIconType('default')}
+                      className={`px-3 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                        hhIconType === 'default'
+                          ? 'border-gold bg-gold/12 text-gold-bright'
+                          : 'border-line text-stone hover:text-ivory'
+                      }`}
+                    >
+                      Default logo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHhIconType('preset')}
+                      className={`px-3 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                        hhIconType === 'preset'
+                          ? 'border-gold bg-gold/12 text-gold-bright'
+                          : 'border-line text-stone hover:text-ivory'
+                      }`}
+                    >
+                      Choose icon
+                    </button>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-line-strong text-ivory hover:bg-panel-hover cursor-pointer transition-colors">
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>{hhIconLoading ? 'Uploading…' : 'Upload photo'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleHouseholdIconUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+
+                  {hhIconType === 'preset' && (
+                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 pt-1">
+                      {HOUSEHOLD_ICON_PRESETS.map(({ id, label, Icon }) => {
+                        const active = hhIconPreset === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setHhIconPreset(id);
+                              setHhIconType('preset');
+                            }}
+                            title={label}
+                            aria-label={label}
+                            className={`h-11 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                              active
+                                ? 'border-gold bg-gold/14 text-gold-bright'
+                                : 'border-line bg-obsidian text-stone hover:text-ivory hover:bg-panel-hover'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-line">
+                  <button
+                    type="submit"
+                    disabled={savingIdentity}
+                    className="px-5 py-2.5 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {savingIdentity ? 'Saving…' : 'Save household'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="text-sm text-stone space-y-2">
+                <p>
+                  You are a <span className="text-ivory font-medium">Member</span> of{' '}
+                  <span className="text-gold-bright font-medium">{household.name}</span>.
+                </p>
+                <p className="text-xs text-stone-dim">
+                  Ask a household Admin if you would like to rename the household or update its
+                  custom icon.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 border border-line bg-panel rounded-xl p-6 space-y-4">
+            <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
+            <p className="text-sm text-stone">
+              Share this code so family or housemates can join{' '}
+              <span className="text-ivory">{household.name}</span>.
+            </p>
+            <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
+              <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
+                {household.inviteCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </button>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleRotateInvite}
+                disabled={rotating}
+                className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* PROFILE CUSTOMISATION */}
       {tab === 'profile' && (
@@ -642,20 +875,6 @@ export function SettingsView({
           className="max-w-2xl border border-line bg-panel rounded-xl p-6 space-y-5"
         >
           <h2 className="font-serif text-2xl text-gold-bright">Economy rules</h2>
-          <div>
-            <label htmlFor="rHhName" className="block text-xs text-stone mb-1.5">
-              Household name
-            </label>
-            <input
-              id="rHhName"
-              type="text"
-              required
-              maxLength={SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX}
-              value={hhName}
-              onChange={(e) => setHhName(e.target.value)}
-              className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory"
-            />
-          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="rTarget" className="block text-xs text-stone mb-1.5">

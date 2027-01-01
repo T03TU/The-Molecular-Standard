@@ -30,6 +30,7 @@ import type {
   GoalScope,
   Household,
   HouseholdGoal,
+  HouseholdIconType,
   HouseholdMember,
   HouseholdReward,
   HouseholdTask,
@@ -1138,4 +1139,69 @@ export async function deleteGoal(householdId: string, goalId: string): Promise<v
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/goals/${goalId}`);
   }
 }
+
+export async function updateHouseholdIcon(
+  householdId: string,
+  patch: {
+    iconType: HouseholdIconType;
+    iconPreset: string;
+    iconData: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'households', householdId), {
+      iconType: patch.iconType,
+      iconPreset: sanitizeStr(patch.iconPreset || '', 32),
+      iconData: (patch.iconData || '').slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}`);
+  }
+}
+
+export async function updateHouseholdIdentity(
+  household: Household,
+  admin: HouseholdMember,
+  patch: {
+    name: string;
+    iconType: HouseholdIconType;
+    iconPreset: string;
+    iconData: string;
+  }
+): Promise<void> {
+  const cleanName = sanitizeStr(patch.name, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX);
+  if (!cleanName) throw new Error('Household name is required.');
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'households', household.id), {
+    name: cleanName,
+    iconType: patch.iconType,
+    iconPreset: sanitizeStr(patch.iconPreset || '', 32),
+    iconData: (patch.iconData || '').slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (cleanName !== household.name) {
+    batch.update(doc(db, 'inviteCodes', household.inviteCode), {
+      householdName: cleanName,
+    });
+    const txId = makeId('tx');
+    batch.set(doc(db, 'households', household.id, 'transactions', txId), {
+      ...emptyTxBase(txId, 'rule', admin.uid, admin.displayName, 'approved', todayDateStr()),
+      note: sanitizeStr(
+        `Household renamed from "${household.name}" to "${cleanName}"`,
+        SCHEMA_LIMITS.NOTE_MAX
+      ),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${household.id}`);
+  }
+}
+
+
 
