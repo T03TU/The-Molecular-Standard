@@ -2,23 +2,32 @@ import { useState, type ReactNode } from 'react';
 import {
   BookOpen,
   Gift,
+  GraduationCap,
   Landmark,
   LayoutDashboard,
   ListChecks,
   LogOut,
   Menu,
+  Palette,
   ScrollText,
   Settings,
+  Target,
   X,
 } from 'lucide-react';
 import type { AppView, Household, HouseholdMember } from '../types';
+import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
 import { Emblem } from './AuthGate';
+import { MemberAvatar } from './MemberAvatar';
 
 interface AppShellProps {
   household: Household;
   currentMember: HouseholdMember;
   activeView: AppView;
   pendingCount: number;
+  pendingGoalsCount: number;
+  theme: ThemeId;
+  onThemeChange: (next: ThemeId) => void;
+  onStartTutorial: () => void;
   onNavigate: (view: AppView) => void;
   onSignOut: () => Promise<void>;
   children: ReactNode;
@@ -26,6 +35,7 @@ interface AppShellProps {
 
 const VIEW_LABELS: Record<AppView, string> = {
   dashboard: 'Overview',
+  goals: 'Goals',
   earn: 'Earn',
   redeem: 'Redeem',
   ledger: 'Ledger',
@@ -39,6 +49,10 @@ export function AppShell({
   currentMember,
   activeView,
   pendingCount,
+  pendingGoalsCount,
+  theme,
+  onThemeChange,
+  onStartTutorial,
   onNavigate,
   onSignOut,
   children,
@@ -53,6 +67,7 @@ export function AppShell({
     adminOnly?: boolean;
   }> = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'goals', label: 'Goals', icon: Target },
     { id: 'earn', label: 'Earn', icon: ListChecks },
     { id: 'redeem', label: 'Redeem', icon: Gift },
     { id: 'ledger', label: 'Ledger', icon: ScrollText },
@@ -62,6 +77,12 @@ export function AppShell({
   ];
 
   const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
+
+  function cycleTheme() {
+    const idx = THEME_OPTIONS.findIndex((t) => t.id === theme);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    onThemeChange(next.id);
+  }
 
   function go(view: AppView) {
     onNavigate(view);
@@ -118,40 +139,62 @@ export function AppShell({
                   {pendingCount}
                 </span>
               )}
+              {item.id === 'goals' && pendingGoalsCount > 0 && (
+                <span className="font-mono text-xs tabular-nums text-gold">
+                  {pendingGoalsCount}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
       <div className="px-4 py-4 border-t border-line space-y-3">
-        <div className="flex items-center gap-3 min-w-0">
-          {currentMember.photoURL ? (
-            <img
-              src={currentMember.photoURL}
-              alt={currentMember.displayName}
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-full object-cover border border-line shrink-0"
-            />
-          ) : (
-            <div className="w-8 h-8 rounded-full border border-line bg-panel-elevated flex items-center justify-center text-xs font-semibold text-gold-bright shrink-0">
-              {currentMember.displayName.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-ivory truncate">{currentMember.displayName}</p>
-            <p className="text-xs text-stone-dim capitalize">
-              {currentMember.role}
-            </p>
-          </div>
-        </div>
         <button
           type="button"
-          onClick={onSignOut}
-          className="w-full flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-ivory hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          onClick={() => go('settings')}
+          className="w-full flex items-center gap-3 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
         >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign out</span>
+          <MemberAvatar member={currentMember} size={34} />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-ivory truncate">{currentMember.displayName}</p>
+            <p className="text-xs text-stone-dim truncate capitalize">
+              {currentMember.bio ? currentMember.bio : currentMember.role}
+            </p>
+          </div>
         </button>
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onStartTutorial();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-gold-bright hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+            <span>Guided tutorial</span>
+          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={cycleTheme}
+              className="flex-1 flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-ivory hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="Switch application theme"
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Theme</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex-1 flex items-center gap-2 px-3 py-2 text-xs text-stone hover:text-ivory hover:bg-panel-hover rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span>Sign out</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

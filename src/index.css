@@ -21,6 +21,96 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* Theme palettes — Obsidian Gold is the default */
+:root,
+[data-theme="obsidian"] {
+  --color-obsidian: #0f0f0d;
+  --color-panel: #171613;
+  --color-panel-elevated: #1e1d19;
+  --color-panel-hover: #25231e;
+  --color-gold: #e8bd65;
+  --color-gold-bright: #f8dfa0;
+  --color-gold-dim: #b58c3c;
+  --color-ivory: #f4f0e7;
+  --color-stone: #a6a195;
+  --color-stone-dim: #736f65;
+  --color-sage: #8fc49a;
+  --color-terracotta: #e59a8c;
+  --color-line: rgba(232, 189, 101, 0.16);
+  --color-line-strong: rgba(232, 189, 101, 0.34);
+  --glow-color: rgba(181, 132, 40, 0.14);
+  --scroll-track: #141310;
+  --scroll-thumb: #333028;
+  --scroll-thumb-hover: #474236;
+  color-scheme: dark;
+}
+
+[data-theme="slate"] {
+  --color-obsidian: #0d1117;
+  --color-panel: #151b24;
+  --color-panel-elevated: #1c2430;
+  --color-panel-hover: #242e3d;
+  --color-gold: #8ab4e8;
+  --color-gold-bright: #cfe2fa;
+  --color-gold-dim: #5d87bd;
+  --color-ivory: #eef2f7;
+  --color-stone: #9ca7b8;
+  --color-stone-dim: #6c7788;
+  --color-sage: #7fd0a5;
+  --color-terracotta: #e8988e;
+  --color-line: rgba(138, 180, 232, 0.16);
+  --color-line-strong: rgba(138, 180, 232, 0.34);
+  --glow-color: rgba(93, 135, 189, 0.18);
+  --scroll-track: #10151c;
+  --scroll-thumb: #2b3544;
+  --scroll-thumb-hover: #3b495e;
+  color-scheme: dark;
+}
+
+[data-theme="espresso"] {
+  --color-obsidian: #130e0b;
+  --color-panel: #1d1612;
+  --color-panel-elevated: #261d18;
+  --color-panel-hover: #30241e;
+  --color-gold: #df9c62;
+  --color-gold-bright: #f4caa1;
+  --color-gold-dim: #a96d3b;
+  --color-ivory: #f6eee6;
+  --color-stone: #b2a194;
+  --color-stone-dim: #7c6d62;
+  --color-sage: #92c494;
+  --color-terracotta: #e99182;
+  --color-line: rgba(223, 156, 98, 0.18);
+  --color-line-strong: rgba(223, 156, 98, 0.36);
+  --glow-color: rgba(169, 109, 59, 0.18);
+  --scroll-track: #16110e;
+  --scroll-thumb: #3c2e26;
+  --scroll-thumb-hover: #4f3d32;
+  color-scheme: dark;
+}
+
+[data-theme="alabaster"] {
+  --color-obsidian: #f6f2ea;
+  --color-panel: #fffcf6;
+  --color-panel-elevated: #efe9dc;
+  --color-panel-hover: #e7dfd0;
+  --color-gold: #b07d24;
+  --color-gold-bright: #6e4b10;
+  --color-gold-dim: #8c6118;
+  --color-ivory: #1f1b15;
+  --color-stone: #575044;
+  --color-stone-dim: #7b7264;
+  --color-sage: #2e6b40;
+  --color-terracotta: #a94438;
+  --color-line: rgba(110, 75, 16, 0.16);
+  --color-line-strong: rgba(110, 75, 16, 0.34);
+  --glow-color: rgba(176, 125, 36, 0.11);
+  --scroll-track: #efe9dc;
+  --scroll-thumb: #cbbfa9;
+  --scroll-thumb-hover: #b3a48b;
+  color-scheme: light;
+}
+
 @layer base {
   html,
   body {
@@ -31,24 +121,25 @@
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: 0.01em;
     min-height: 100vh;
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   body {
     background-image: radial-gradient(
       ellipse 80% 42% at 50% -10%,
-      rgba(181, 132, 40, 0.14) 0%,
-      rgba(15, 15, 13, 0) 70%
+      var(--glow-color) 0%,
+      transparent 70%
     );
     background-repeat: no-repeat;
   }
 
   ::selection {
-    background-color: rgba(232, 189, 101, 0.25);
+    background-color: color-mix(in srgb, var(--color-gold) 28%, transparent);
     color: var(--color-gold-bright);
   }
 
   input[type="range"] {
-    accent-color: #e8bd65;
+    accent-color: var(--color-gold);
   }
 
   button:focus-visible,
@@ -56,24 +147,24 @@
   select:focus-visible,
   textarea:focus-visible,
   a:focus-visible {
-    outline: 2px solid #f8dfa0;
+    outline: 2px solid var(--color-gold-bright);
     outline-offset: 2px;
   }
 
-  /* Subtle dark scrollbars */
+  /* Subtle theme-matched scrollbars */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: #141310;
+    background: var(--scroll-track);
   }
   ::-webkit-scrollbar-thumb {
-    background: #333028;
+    background: var(--scroll-thumb);
     border-radius: 4px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #474236;
+    background: var(--scroll-thumb-hover);
   }
 }
 

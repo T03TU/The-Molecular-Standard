@@ -25,8 +25,11 @@ import {
 } from './economy';
 import { OperationType, db, handleFirestoreError } from './firebase';
 import type {
+  AvatarStyle,
   DerivedEconomy,
+  GoalScope,
   Household,
+  HouseholdGoal,
   HouseholdMember,
   HouseholdReward,
   HouseholdTask,
@@ -910,3 +913,229 @@ export function exportLedgerJson(household: Household, transactions: LedgerTrans
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+/** Update the signed-in member's profile customization fields */
+export async function updateMemberProfile(
+  householdId: string,
+  memberId: string,
+  patch: {
+    displayName: string;
+    bio: string;
+    colorIndex: number;
+    avatarStyle: AvatarStyle;
+    avatarData: string;
+  }
+): Promise<void> {
+  const cleanName = sanitizeStr(patch.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
+  if (!cleanName) throw new Error('Display name is required.');
+  const cleanBio = sanitizeStr(patch.bio || '', SCHEMA_LIMITS.BIO_MAX);
+  const cleanColor = Math.max(0, Math.min(7, Math.round(patch.colorIndex)));
+  const cleanAvatar = (patch.avatarData || '').slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'households', householdId, 'members', memberId), {
+    displayName: cleanName,
+    bio: cleanBio,
+    colorIndex: cleanColor,
+    avatarStyle: patch.avatarStyle,
+    avatarData: cleanAvatar,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', memberId), {
+    displayName: cleanName,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/members/${memberId}`);
+  }
+}
+
+export async function proposeGoal(
+  householdId: string,
+  proposer: HouseholdMember,
+  allMembers: HouseholdMember[],
+  input: {
+    title: string;
+    description: string;
+    scope: GoalScope;
+    targetValue: number;
+    unit: string;
+    targetDate: string;
+    rewardNote: string;
+  }
+): Promise<void> {
+  const title = sanitizeStr(input.title, SCHEMA_LIMITS.GOAL_TITLE_MAX);
+  if (!title) throw new Error('Goal title is required.');
+  const unit = sanitizeStr(input.unit || 'units', SCHEMA_LIMITS.GOAL_UNIT_MAX);
+  const targetValue = Math.max(1, Math.min(1000000000, Math.round(Number(input.targetValue) || 0)));
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(input.targetDate) ? input.targetDate : '';
+
+  // All active household members must approve every proposed goal
+  const requiredApprovers = Array.from(
+    new Set([proposer.uid, ...allMembers.map((m) => m.uid)])
+  ).slice(0, 50);
+  const autoApproved = requiredApprovers.length === 1;
+
+  const id = makeId('goal');
+  const payload = {
+    id,
+    title,
+    description: sanitizeStr(input.description || '', SCHEMA_LIMITS.GOAL_DESC_MAX),
+    scope: input.scope,
+    ownerUid: proposer.uid,
+    ownerName: sanitizeStr(proposer.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Member',
+    targetValue,
+    currentValue: 0,
+    unit,
+    targetDate,
+    rewardNote: sanitizeStr(input.rewardNote || '', SCHEMA_LIMITS.GOAL_REWARD_NOTE_MAX),
+    requiredApprovers,
+    approvals: [proposer.uid],
+    rejections: [] as string[],
+    status: autoApproved ? 'active' : 'proposed',
+    rejectionNote: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...(autoApproved ? { approvedAt: serverTimestamp() } : {}),
+  };
+
+  try {
+    await setDoc(doc(db, 'households', householdId, 'goals', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/goals/${id}`);
+  }
+}
+
+export async function approveGoal(
+  householdId: string,
+  goal: HouseholdGoal,
+  voter: HouseholdMember
+): Promise<'active' | 'proposed'> {
+  if (goal.status !== 'proposed') {
+    throw new Error('This goal is no longer awaiting approval.');
+  }
+  if (!goal.requiredApprovers.includes(voter.uid)) {
+    throw new Error('You are not listed as a required approver for this goal.');
+  }
+  const nextApprovals = Array.from(new Set([...goal.approvals, voter.uid]));
+  const allApproved = goal.requiredApprovers.every((uid) => nextApprovals.includes(uid));
+  const nextStatus = allApproved ? 'active' : 'proposed';
+
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'goals', goal.id), {
+      approvals: nextApprovals,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+      ...(allApproved ? { approvedAt: serverTimestamp() } : {}),
+    });
+    return nextStatus;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
+  }
+}
+
+export async function declineGoal(
+  householdId: string,
+  goal: HouseholdGoal,
+  voter: HouseholdMember,
+  note: string
+): Promise<void> {
+  if (goal.status !== 'proposed') {
+    throw new Error('This goal is no longer awaiting approval.');
+  }
+  if (!goal.requiredApprovers.includes(voter.uid)) {
+    throw new Error('You are not listed as a required approver for this goal.');
+  }
+  const nextRejections = Array.from(new Set([...goal.rejections, voter.uid]));
+  const cleanNote = sanitizeStr(note || '', SCHEMA_LIMITS.DECISION_NOTE_MAX);
+
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'goals', goal.id), {
+      rejections: nextRejections,
+      status: 'declined',
+      rejectionNote: cleanNote ? `${voter.displayName}: ${cleanNote}` : `${voter.displayName} requested changes`,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
+  }
+}
+
+export async function logGoalProgress(
+  householdId: string,
+  goal: HouseholdGoal,
+  nextValue: number
+): Promise<'active' | 'completed'> {
+  const clamped = Math.max(0, Math.min(1000000000, Math.round(nextValue)));
+  const isComplete = clamped >= goal.targetValue;
+  const nextStatus = isComplete ? 'completed' : 'active';
+
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'goals', goal.id), {
+      currentValue: clamped,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+      ...(isComplete ? { completedAt: serverTimestamp() } : { completedAt: null }),
+    });
+    return nextStatus;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
+  }
+}
+
+export async function reviseAndReproposeGoal(
+  householdId: string,
+  goal: HouseholdGoal,
+  proposer: HouseholdMember,
+  allMembers: HouseholdMember[],
+  input: {
+    title: string;
+    description: string;
+    targetValue: number;
+    unit: string;
+    targetDate: string;
+    rewardNote: string;
+  }
+): Promise<void> {
+  const title = sanitizeStr(input.title, SCHEMA_LIMITS.GOAL_TITLE_MAX);
+  if (!title) throw new Error('Goal title is required.');
+  const unit = sanitizeStr(input.unit || 'units', SCHEMA_LIMITS.GOAL_UNIT_MAX);
+  const targetValue = Math.max(1, Math.min(1000000000, Math.round(Number(input.targetValue) || 0)));
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(input.targetDate) ? input.targetDate : '';
+  const requiredApprovers = Array.from(
+    new Set([proposer.uid, ...allMembers.map((m) => m.uid)])
+  ).slice(0, 50);
+  const autoApproved = requiredApprovers.length === 1;
+
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'goals', goal.id), {
+      title,
+      description: sanitizeStr(input.description || '', SCHEMA_LIMITS.GOAL_DESC_MAX),
+      targetValue,
+      currentValue: 0,
+      unit,
+      targetDate,
+      rewardNote: sanitizeStr(input.rewardNote || '', SCHEMA_LIMITS.GOAL_REWARD_NOTE_MAX),
+      requiredApprovers,
+      approvals: [proposer.uid],
+      rejections: [],
+      status: autoApproved ? 'active' : 'proposed',
+      rejectionNote: '',
+      updatedAt: serverTimestamp(),
+      ...(autoApproved ? { approvedAt: serverTimestamp() } : { approvedAt: null }),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goal.id}`);
+  }
+}
+
+export async function deleteGoal(householdId: string, goalId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'goals', goalId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/goals/${goalId}`);
+  }
+}
+

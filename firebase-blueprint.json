@@ -58,10 +58,46 @@
         "role": { "type": "string", "enum": ["admin", "member"] },
         "colorIndex": { "type": "number" },
         "joinedViaCode": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]*$" },
+        "bio": { "type": "string", "maxLength": 140 },
+        "avatarData": { "type": "string", "maxLength": 80000 },
+        "avatarStyle": { "type": "string", "enum": ["photo", "custom", "initials"] },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "photoURL", "role", "colorIndex", "joinedViaCode", "joinedAt", "updatedAt"]
+    },
+    "HouseholdGoal": {
+      "title": "HouseholdGoal",
+      "description": "Personal or shared household goal requiring unanimous approval from all household members before activation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "scope": { "type": "string", "enum": ["personal", "shared"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetValue": { "type": "number" },
+        "currentValue": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "targetDate": { "type": "string", "maxLength": 10 },
+        "rewardNote": { "type": "string", "maxLength": 160 },
+        "requiredApprovers": { "type": "array", "items": { "type": "string" } },
+        "approvals": { "type": "array", "items": { "type": "string" } },
+        "rejections": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["proposed", "active", "completed", "declined"] },
+        "rejectionNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "description", "scope", "ownerUid", "ownerName",
+        "targetValue", "currentValue", "unit", "targetDate", "rewardNote",
+        "requiredApprovers", "approvals", "rejections", "status", "rejectionNote",
+        "createdAt", "updatedAt"
+      ]
     },
     "HouseholdTask": {
       "title": "HouseholdTask",
@@ -160,6 +196,10 @@
     "/households/{householdId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/HouseholdMember" },
       "description": "Non-PII household member roster and authoritative RBAC roles."
+    },
+    "/households/{householdId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/HouseholdGoal" },
+      "description": "Personal and shared household goals requiring unanimous member approval."
     },
     "/households/{householdId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/HouseholdTask" },

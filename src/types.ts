@@ -15,12 +15,17 @@ export type TxStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
 
 export type AppView =
   | 'dashboard'
+  | 'goals'
   | 'earn'
   | 'redeem'
   | 'ledger'
   | 'treasury'
   | 'settings'
   | 'guide';
+
+export type AvatarStyle = 'photo' | 'custom' | 'initials';
+export type GoalScope = 'personal' | 'shared';
+export type GoalStatus = 'proposed' | 'active' | 'completed' | 'declined';
 
 export interface UserProfile {
   uid: string;
@@ -61,8 +66,34 @@ export interface HouseholdMember {
   role: MemberRole;
   colorIndex: number; // 0..7
   joinedViaCode: string;
+  bio?: string;
+  avatarData?: string;
+  avatarStyle?: AvatarStyle;
   joinedAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface HouseholdGoal {
+  id: string;
+  title: string;
+  description: string;
+  scope: GoalScope;
+  ownerUid: string;
+  ownerName: string;
+  targetValue: number;
+  currentValue: number;
+  unit: string;
+  targetDate: string; // YYYY-MM-DD or ''
+  rewardNote: string;
+  requiredApprovers: string[];
+  approvals: string[];
+  rejections: string[];
+  status: GoalStatus;
+  rejectionNote: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+  approvedAt?: Timestamp | null;
+  completedAt?: Timestamp | null;
 }
 
 export interface HouseholdTask {
@@ -153,6 +184,7 @@ export interface DerivedEconomy {
 /** Bounds synchronized verbatim with firebase-blueprint.json & firestore.rules */
 export const SCHEMA_LIMITS = {
   DISPLAY_NAME_MAX: 60,
+  BIO_MAX: 140,
   HOUSEHOLD_NAME_MAX: 80,
   INVITE_CODE_MIN: 6,
   INVITE_CODE_MAX: 12,
@@ -161,6 +193,10 @@ export const SCHEMA_LIMITS = {
   CATEGORY_MAX: 40,
   REWARD_TITLE_MAX: 80,
   REWARD_DESC_MAX: 240,
+  GOAL_TITLE_MAX: 80,
+  GOAL_DESC_MAX: 300,
+  GOAL_UNIT_MAX: 24,
+  GOAL_REWARD_NOTE_MAX: 160,
   NOTE_MAX: 300,
   PROOF_URL_MAX: 300,
   DECISION_NOTE_MAX: 200,

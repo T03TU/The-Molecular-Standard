@@ -19,12 +19,16 @@ import { AuthGate, Emblem } from './components/AuthGate';
 import { DashboardView } from './components/DashboardView';
 import { EarnView } from './components/EarnView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GoalsView } from './components/GoalsView';
 import { GuideView } from './components/GuideView';
 import { LedgerView } from './components/LedgerView';
 import { RedeemView } from './components/RedeemView';
 import { SettingsView } from './components/SettingsView';
 import { TreasuryView } from './components/TreasuryView';
+import { TutorialOverlay } from './components/TutorialOverlay';
 import { deriveEconomy } from './lib/economy';
+import { applyTheme, getStoredTheme, type ThemeId } from './lib/theme';
+import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
 import {
   OperationType,
   auth,
@@ -38,6 +42,7 @@ import { ensureUserProfile } from './lib/householdService';
 import type {
   AppView,
   Household,
+  HouseholdGoal,
   HouseholdMember,
   HouseholdReward,
   HouseholdTask,
@@ -55,14 +60,30 @@ function AppContent() {
 
   const [household, setHousehold] = useState<Household | null>(null);
   const [members, setMembers] = useState<HouseholdMember[]>([]);
+  const [goals, setGoals] = useState<HouseholdGoal[]>([]);
   const [tasks, setTasks] = useState<HouseholdTask[]>([]);
   const [rewards, setRewards] = useState<HouseholdReward[]>([]);
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [householdReady, setHouseholdReady] = useState(false);
 
+  const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const tutorialCheckedForUid = useRef<string>('');
+
+  const handleThemeChange = useCallback((next: ThemeId) => {
+    setTheme(next);
+    applyTheme(next);
+  }, []);
+
+  const handleCompleteTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    if (user) {
+      markTutorialCompleted(user.uid);
+    }
+  }, [user]);
 
   const notify = useCallback((msg: string, tone: ToastTone = 'gold') => {
     setToast({ msg, tone });
@@ -91,6 +112,7 @@ function AppContent() {
         setProfile(null);
         setHousehold(null);
         setMembers([]);
+        setGoals([]);
         setTasks([]);
         setRewards([]);
         setTransactions([]);
@@ -142,6 +164,7 @@ function AppContent() {
     if (!user || !activeHouseholdId) {
       setHousehold(null);
       setMembers([]);
+      setGoals([]);
       setTasks([]);
       setRewards([]);
       setTransactions([]);
@@ -230,6 +253,28 @@ function AppContent() {
       }
     );
 
+    const unsubGoals = onSnapshot(
+      query(collection(db, 'households', activeHouseholdId, 'goals'), limit(100)),
+      (snap) => {
+        if (cancelled) return;
+        const list = snap.docs
+          .map((d) => d.data() as HouseholdGoal)
+          .sort((a, b) => {
+            const rank: Record<HouseholdGoal['status'], number> = {
+              proposed: 0,
+              active: 1,
+              declined: 2,
+              completed: 3,
+            };
+            return rank[a.status] - rank[b.status] || a.title.localeCompare(b.title);
+          });
+        setGoals(list);
+      },
+      (err) => {
+        if (!cancelled) notify(friendlyFirestoreMessage(err), 'error');
+      }
+    );
+
     const unsubTx = onSnapshot(
       query(
         collection(db, 'households', activeHouseholdId, 'transactions'),
@@ -250,6 +295,7 @@ function AppContent() {
       cancelled = true;
       unsubHousehold();
       unsubMembers();
+      unsubGoals();
       unsubTasks();
       unsubRewards();
       unsubTx();
@@ -268,6 +314,16 @@ function AppContent() {
     }
   }, [currentMember, activeView]);
 
+  // Auto-launch guided tutorial once for first-time users entering a household
+  useEffect(() => {
+    if (!user || !householdReady || !household || !currentMember) return;
+    if (tutorialCheckedForUid.current === user.uid) return;
+    tutorialCheckedForUid.current = user.uid;
+    if (!hasCompletedTutorial(user.uid)) {
+      setTutorialOpen(true);
+    }
+  }, [user, householdReady, household, currentMember]);
+
   const economy = useMemo(() => {
     if (!household) return null;
     return deriveEconomy(household, members, transactions);
@@ -276,6 +332,19 @@ function AppContent() {
   const pendingCount = useMemo(
     () => transactions.filter((t) => t.status === 'pending').length,
     [transactions]
+  );
+
+  const pendingGoalsCount = useMemo(
+    () =>
+      user
+        ? goals.filter(
+            (g) =>
+              g.status === 'proposed' &&
+              g.requiredApprovers.includes(user.uid) &&
+              !g.approvals.includes(user.uid)
+          ).length
+        : 0,
+    [goals, user]
   );
 
   async function handleSignIn() {
@@ -412,6 +481,10 @@ function AppContent() {
         currentMember={currentMember}
         activeView={activeView}
         pendingCount={pendingCount}
+        pendingGoalsCount={pendingGoalsCount}
+        theme={theme}
+        onThemeChange={handleThemeChange}
+        onStartTutorial={() => setTutorialOpen(true)}
         onNavigate={setActiveView}
         onSignOut={handleSignOut}
       >
@@ -420,9 +493,19 @@ function AppContent() {
             household={household}
             currentMember={currentMember}
             economy={economy}
+            goals={goals}
             tasks={tasks}
             transactions={transactions}
             onNavigate={setActiveView}
+            notify={notify}
+          />
+        )}
+        {activeView === 'goals' && (
+          <GoalsView
+            household={household}
+            currentMember={currentMember}
+            members={members}
+            goals={goals}
             notify={notify}
           />
         )}
@@ -469,12 +552,22 @@ function AppContent() {
             members={members}
             tasks={tasks}
             rewards={rewards}
+            theme={theme}
+            onThemeChange={handleThemeChange}
             onLeftHousehold={handleLeftHousehold}
             notify={notify}
           />
         )}
-        {activeView === 'guide' && <GuideView />}
+        {activeView === 'guide' && (
+          <GuideView onStartTutorial={() => setTutorialOpen(true)} />
+        )}
       </AppShell>
+      <TutorialOverlay
+        open={tutorialOpen}
+        userRole={currentMember.role}
+        onNavigateView={setActiveView}
+        onComplete={handleCompleteTutorial}
+      />
       {toastEl}
     </>
   );

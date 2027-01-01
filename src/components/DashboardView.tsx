@@ -13,6 +13,7 @@ import type {
   AppView,
   DerivedEconomy,
   Household,
+  HouseholdGoal,
   HouseholdMember,
   HouseholdTask,
   LedgerTransaction,
@@ -22,6 +23,7 @@ interface DashboardViewProps {
   household: Household;
   currentMember: HouseholdMember;
   economy: DerivedEconomy;
+  goals: HouseholdGoal[];
   tasks: HouseholdTask[];
   transactions: LedgerTransaction[];
   onNavigate: (view: AppView) => void;
@@ -32,6 +34,7 @@ export function DashboardView({
   household,
   currentMember,
   economy,
+  goals,
   tasks,
   transactions,
   onNavigate,
@@ -48,6 +51,13 @@ export function DashboardView({
 
   const pending = transactions.filter((t) => t.status === 'pending');
   const recent = transactions.slice(0, 6);
+  const activeGoals = goals.filter((g) => g.status === 'active').slice(0, 3);
+  const goalsNeedingMe = goals.filter(
+    (g) =>
+      g.status === 'proposed' &&
+      g.requiredApprovers.includes(currentMember.uid) &&
+      !g.approvals.includes(currentMember.uid)
+  );
 
   async function handleDecision(
     tx: LedgerTransaction,
@@ -407,6 +417,62 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      {/* Goals Snapshot */}
+      {(activeGoals.length > 0 || goalsNeedingMe.length > 0) && (
+        <section>
+          <div className="flex items-baseline justify-between gap-4 mb-4">
+            <h2 className="font-serif text-2xl text-gold-bright">
+              Household &amp; personal goals
+              {goalsNeedingMe.length > 0 && (
+                <span className="text-sm font-sans font-normal text-gold ml-2">
+                  · {goalsNeedingMe.length} awaiting your sign-off
+                </span>
+              )}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('goals')}
+              className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer whitespace-nowrap"
+            >
+              Manage goals
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {activeGoals.map((g) => {
+              const pct =
+                g.targetValue > 0
+                  ? Math.min(100, Math.round((g.currentValue / g.targetValue) * 100))
+                  : 0;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => onNavigate('goals')}
+                  className="text-left border border-line bg-panel hover:bg-panel-hover rounded-xl p-4 space-y-2.5 transition-colors cursor-pointer"
+                >
+                  <p className="text-xs text-stone-dim">
+                    {g.scope === 'shared' ? 'Shared goal' : 'Personal'} · {g.ownerName}
+                  </p>
+                  <p className="font-serif text-xl text-gold-bright leading-snug truncate">
+                    {g.title}
+                  </p>
+                  <div className="h-1.5 w-full rounded-full bg-obsidian overflow-hidden">
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${pct}%`, backgroundColor: 'var(--color-gold)' }}
+                    />
+                  </div>
+                  <p className="font-mono text-xs text-stone tabular-nums">
+                    {g.currentValue.toLocaleString('en-NZ')} /{' '}
+                    {g.targetValue.toLocaleString('en-NZ')} {g.unit} ({pct}%)
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Recent Ledger Activity */}
       <section>

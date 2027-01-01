@@ -143,7 +143,7 @@ service cloud.firestore {
 
     function isValidMember(d, memberId) {
       return d.keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'colorIndex', 'joinedViaCode', 'joinedAt', 'updatedAt'])
-        && d.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'colorIndex', 'joinedViaCode', 'joinedAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'colorIndex', 'joinedViaCode', 'bio', 'avatarData', 'avatarStyle', 'joinedAt', 'updatedAt'])
         && d.uid == memberId
         && isValidId(d.uid)
         && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 60
@@ -151,8 +151,47 @@ service cloud.firestore {
         && d.role in ['admin', 'member']
         && d.colorIndex is number && d.colorIndex >= 0 && d.colorIndex <= 7
         && d.joinedViaCode is string && d.joinedViaCode.size() <= 12 && d.joinedViaCode.matches('^[A-Z0-9]*$')
+        && (!('bio' in d) || (d.bio is string && d.bio.size() <= 140))
+        && (!('avatarData' in d) || (d.avatarData is string && d.avatarData.size() <= 80000))
+        && (!('avatarStyle' in d) || d.avatarStyle in ['photo', 'custom', 'initials'])
         && d.joinedAt is timestamp
         && d.updatedAt is timestamp;
+    }
+
+    function isValidGoal(d, goalId) {
+      return d.keys().hasAll([
+          'id', 'title', 'description', 'scope', 'ownerUid', 'ownerName',
+          'targetValue', 'currentValue', 'unit', 'targetDate', 'rewardNote',
+          'requiredApprovers', 'approvals', 'rejections', 'status', 'rejectionNote',
+          'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'title', 'description', 'scope', 'ownerUid', 'ownerName',
+          'targetValue', 'currentValue', 'unit', 'targetDate', 'rewardNote',
+          'requiredApprovers', 'approvals', 'rejections', 'status', 'rejectionNote',
+          'createdAt', 'updatedAt', 'approvedAt', 'completedAt'
+        ])
+        && d.id == goalId
+        && isValidId(d.id)
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 80
+        && d.description is string && d.description.size() <= 300
+        && d.scope in ['personal', 'shared']
+        && isValidId(d.ownerUid)
+        && d.ownerName is string && d.ownerName.size() >= 1 && d.ownerName.size() <= 60
+        && d.targetValue is number && d.targetValue >= 1 && d.targetValue <= 1000000000
+        && d.currentValue is number && d.currentValue >= 0 && d.currentValue <= 1000000000
+        && d.unit is string && d.unit.size() >= 1 && d.unit.size() <= 24
+        && (d.targetDate == '' || isValidDateStr(d.targetDate))
+        && d.rewardNote is string && d.rewardNote.size() <= 160
+        && d.requiredApprovers is list && d.requiredApprovers.size() >= 1 && d.requiredApprovers.size() <= 50
+        && d.approvals is list && d.approvals.size() <= 50
+        && d.rejections is list && d.rejections.size() <= 50
+        && d.status in ['proposed', 'active', 'completed', 'declined']
+        && d.rejectionNote is string && d.rejectionNote.size() <= 200
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp
+        && (!('approvedAt' in d) || d.approvedAt is timestamp || d.approvedAt == null)
+        && (!('completedAt' in d) || d.completedAt is timestamp || d.completedAt == null);
     }
 
     function isValidTask(d, taskId) {
@@ -350,7 +389,7 @@ service cloud.firestore {
               memberId == request.auth.uid
               && isHouseholdMember(householdId)
               && incoming().role == existing().role
-              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'bio', 'avatarData', 'avatarStyle', 'colorIndex', 'updatedAt'])
             )
           );
         allow delete: if isVerified()
@@ -358,6 +397,89 @@ service cloud.firestore {
           && isValidId(memberId)
           && memberId != get(householdPath(householdId)).data.ownerId
           && (isHouseholdAdmin(householdId) || memberId == request.auth.uid);
+      }
+
+      // Personal & Shared Goals (unanimous approval from all household members)
+      match /goals/{goalId} {
+        allow get: if isValidId(householdId) && isValidId(goalId) && isHouseholdMember(householdId);
+        allow list: if isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(goalId)
+          && isHouseholdMember(householdId)
+          && isValidGoal(incoming(), goalId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().requiredApprovers.hasAll([request.auth.uid])
+          && incoming().approvals.hasAll([request.auth.uid])
+          && incoming().approvals.size() == 1
+          && incoming().rejections.size() == 0
+          && (
+            incoming().status == 'proposed' ||
+            (incoming().status == 'active' && incoming().requiredApprovers.size() == 1)
+          );
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(goalId)
+          && isHouseholdMember(householdId)
+          && isValidGoal(incoming(), goalId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().scope == existing().scope
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Vote (approve or decline) on a proposed goal by a required approver
+            (
+              existing().status == 'proposed'
+              && request.auth.uid in existing().requiredApprovers
+              && incoming().requiredApprovers == existing().requiredApprovers
+              && incoming().diff(existing()).affectedKeys().hasOnly(['approvals', 'rejections', 'status', 'rejectionNote', 'updatedAt', 'approvedAt'])
+              && (
+                (
+                  incoming().rejections == existing().rejections
+                  && request.auth.uid in incoming().approvals
+                  && incoming().approvals.hasAll(existing().approvals)
+                  && incoming().approvals.size() <= existing().approvals.size() + 1
+                  && (
+                    (incoming().approvals.hasAll(existing().requiredApprovers) && incoming().status == 'active') ||
+                    (!incoming().approvals.hasAll(existing().requiredApprovers) && incoming().status == 'proposed')
+                  )
+                ) || (
+                  request.auth.uid in incoming().rejections
+                  && incoming().rejections.hasAll(existing().rejections)
+                  && incoming().approvals == existing().approvals
+                  && incoming().status == 'declined'
+                )
+              )
+            ) ||
+            // Log progress on an active or completed goal
+            (
+              existing().status in ['active', 'completed']
+              && (existing().scope == 'shared' || existing().ownerUid == request.auth.uid)
+              && incoming().status in ['active', 'completed']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['currentValue', 'status', 'updatedAt', 'completedAt'])
+            ) ||
+            // Revise and re-propose a declined goal (owner only)
+            (
+              existing().status == 'declined'
+              && existing().ownerUid == request.auth.uid
+              && incoming().requiredApprovers.hasAll([request.auth.uid])
+              && incoming().approvals.hasAll([request.auth.uid])
+              && incoming().approvals.size() == 1
+              && incoming().rejections.size() == 0
+              && (
+                incoming().status == 'proposed' ||
+                (incoming().status == 'active' && incoming().requiredApprovers.size() == 1)
+              )
+            )
+          );
+        allow delete: if isVerified()
+          && isValidId(householdId)
+          && isValidId(goalId)
+          && isHouseholdMember(householdId)
+          && (existing().ownerUid == request.auth.uid || isHouseholdAdmin(householdId));
       }
 
       // Tasks subcollection

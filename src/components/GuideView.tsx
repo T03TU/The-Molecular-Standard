@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type PointerEvent } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, GraduationCap } from 'lucide-react';
 import {
   DEFAULT_FEE_CASH,
   DEFAULT_FEE_XFER,
@@ -58,7 +58,7 @@ const DENOMINATIONS = [
   },
 ] as const;
 
-export function GuideView() {
+export function GuideView({ onStartTutorial }: { onStartTutorial?: () => void }) {
   const [poolNzd, setPoolNzd] = useState(600);
   const [targetQrk, setTargetQrk] = useState(DEFAULT_TARGET_QRK);
   const [walletsQrk, setWalletsQrk] = useState(2000);
@@ -164,6 +164,18 @@ export function GuideView() {
             after bills and savings come out first; tokens simply divide the leftover reward pool
             fairly according to verified habits.
           </p>
+          {onStartTutorial && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onStartTutorial}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <GraduationCap className="w-4 h-4" />
+                <span>Launch guided tutorial</span>
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -293,7 +305,7 @@ export function GuideView() {
                 step={50}
                 value={poolNzd}
                 onChange={(e) => setPoolNzd(Number(e.target.value))}
-                className="w-full accent-[#e8bd65] cursor-pointer"
+                className="w-full cursor-pointer"
               />
             </label>
 
@@ -311,7 +323,7 @@ export function GuideView() {
                 step={500}
                 value={targetQrk}
                 onChange={(e) => setTargetQrk(Number(e.target.value))}
-                className="w-full accent-[#e8bd65] cursor-pointer"
+                className="w-full cursor-pointer"
               />
             </label>
 
@@ -329,7 +341,7 @@ export function GuideView() {
                 step={100}
                 value={walletsQrk}
                 onChange={(e) => setWalletsQrk(Number(e.target.value))}
-                className="w-full accent-[#e8bd65] cursor-pointer"
+                className="w-full cursor-pointer"
               />
             </label>
           </div>
@@ -347,8 +359,8 @@ export function GuideView() {
             >
               <defs>
                 <linearGradient id="goldAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#e8bd65" stopOpacity="0.22" />
-                  <stop offset="100%" stopColor="#e8bd65" stopOpacity="0.01" />
+                  <stop offset="0%" style={{ stopColor: 'var(--color-gold)', stopOpacity: 0.22 }} />
+                  <stop offset="100%" style={{ stopColor: 'var(--color-gold)', stopOpacity: 0.01 }} />
                 </linearGradient>
               </defs>
 
@@ -363,14 +375,14 @@ export function GuideView() {
                       y1={y}
                       x2={PAD_L + PLOT_W}
                       y2={y}
-                      stroke="rgba(232, 189, 101, 0.1)"
+                      style={{ stroke: 'var(--color-line)' }}
                       strokeWidth="1"
                     />
                     <text
                       x={PAD_L - 8}
                       y={y + 4}
                       textAnchor="end"
-                      fill="#918a7c"
+                      style={{ fill: 'var(--color-stone-dim)' }}
                       fontSize="10"
                       fontFamily="'JetBrains Mono', monospace"
                     >
@@ -389,7 +401,7 @@ export function GuideView() {
                     x={x}
                     y={SVG_H - 12}
                     textAnchor="middle"
-                    fill="#918a7c"
+                    style={{ fill: 'var(--color-stone-dim)' }}
                     fontSize="10"
                     fontFamily="'JetBrains Mono', monospace"
                   >
@@ -404,14 +416,14 @@ export function GuideView() {
                 y1={PAD_T}
                 x2={sim.targetX}
                 y2={PAD_T + PLOT_H}
-                stroke="rgba(232, 189, 101, 0.3)"
+                style={{ stroke: 'var(--color-line-strong)' }}
                 strokeDasharray="4 4"
                 strokeWidth="1"
               />
               <text
                 x={Math.min(sim.targetX + 6, PAD_L + PLOT_W - 60)}
                 y={PAD_T + 12}
-                fill="#e8bd65"
+                style={{ fill: 'var(--color-gold)' }}
                 fontSize="10"
                 fontFamily="'Plus Jakarta Sans', sans-serif"
               >
@@ -423,7 +435,7 @@ export function GuideView() {
               <path
                 d={sim.linePath}
                 fill="none"
-                stroke="#e8bd65"
+                style={{ stroke: 'var(--color-gold)' }}
                 strokeWidth="2.2"
                 strokeLinejoin="round"
               />
@@ -433,8 +445,7 @@ export function GuideView() {
                 cx={sim.currentX}
                 cy={sim.currentY}
                 r="5.5"
-                fill="#0f0f0d"
-                stroke="#f8dfa0"
+                style={{ fill: 'var(--color-obsidian)', stroke: 'var(--color-gold-bright)' }}
                 strokeWidth="2.5"
               />
 
@@ -446,7 +457,7 @@ export function GuideView() {
                     y1={PAD_T}
                     x2={hoverPoint.x}
                     y2={PAD_T + PLOT_H}
-                    stroke="#f8dfa0"
+                    style={{ stroke: 'var(--color-gold-bright)' }}
                     strokeOpacity="0.45"
                     strokeWidth="1"
                     strokeDasharray="3 3"
@@ -455,7 +466,7 @@ export function GuideView() {
                     cx={hoverPoint.x}
                     cy={hoverPoint.y}
                     r="4"
-                    fill="#f8dfa0"
+                    style={{ fill: 'var(--color-gold-bright)' }}
                   />
                 </g>
               )}

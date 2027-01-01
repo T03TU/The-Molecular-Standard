@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Copy, RefreshCw, Shield, Trash2, UserMinus } from 'lucide-react';
-import { PLK_PER_QRK, formatNzd, formatQrk } from '../lib/economy';
+import { Check, Copy, ImagePlus, RefreshCw, Shield, Trash2, UserMinus } from 'lucide-react';
+import { MEMBER_COLORS, PLK_PER_QRK, formatNzd, formatQrk, shrinkProofImage } from '../lib/economy';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import {
   deleteReward,
@@ -12,10 +12,12 @@ import {
   saveReward,
   saveTask,
   updateHouseholdSettings,
-  updateMemberDisplayName,
+  updateMemberProfile,
   updateMemberRole,
 } from '../lib/householdService';
+import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
 import type {
+  AvatarStyle,
   Household,
   HouseholdMember,
   HouseholdReward,
@@ -23,6 +25,7 @@ import type {
   TaskLimit,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
+import { MemberAvatar } from './MemberAvatar';
 
 interface SettingsViewProps {
   user: User;
@@ -31,11 +34,13 @@ interface SettingsViewProps {
   members: HouseholdMember[];
   tasks: HouseholdTask[];
   rewards: HouseholdReward[];
+  theme: ThemeId;
+  onThemeChange: (next: ThemeId) => void;
   onLeftHousehold: () => void;
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
 
-type SettingsTab = 'members' | 'rules' | 'tasks' | 'rewards';
+type SettingsTab = 'profile' | 'appearance' | 'members' | 'rules' | 'tasks' | 'rewards';
 
 export function SettingsView({
   user,
@@ -44,15 +49,24 @@ export function SettingsView({
   members,
   tasks,
   rewards,
+  theme,
+  onThemeChange,
   onLeftHousehold,
   notify,
 }: SettingsViewProps) {
   const isAdmin = currentMember.role === 'admin';
-  const [tab, setTab] = useState<SettingsTab>('members');
+  const [tab, setTab] = useState<SettingsTab>('profile');
 
-  // Profile name state
+  // Profile customization state
   const [myName, setMyName] = useState(currentMember.displayName);
-  const [savingName, setSavingName] = useState(false);
+  const [myBio, setMyBio] = useState(currentMember.bio || '');
+  const [myColor, setMyColor] = useState(currentMember.colorIndex ?? 0);
+  const [myAvatarStyle, setMyAvatarStyle] = useState<AvatarStyle>(
+    currentMember.avatarStyle || (currentMember.avatarData ? 'custom' : currentMember.photoURL ? 'photo' : 'initials')
+  );
+  const [myAvatarData, setMyAvatarData] = useState(currentMember.avatarData || '');
+  const [avatarLoading, setAvatarLoading] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [rotating, setRotating] = useState(false);
 
   // Rules state
@@ -81,16 +95,39 @@ export function SettingsView({
   const [rCash, setRCash] = useState('0');
   const [savingReward, setSavingReward] = useState(false);
 
-  async function handleSaveMyName(e: FormEvent) {
-    e.preventDefault();
-    setSavingName(true);
+  async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarLoading(true);
     try {
-      await updateMemberDisplayName(household.id, currentMember.uid, myName, true);
-      notify('Display name updated.', 'sage');
+      const compressed = await shrinkProofImage(file);
+      if (!compressed) {
+        notify('Could not process that image. Please try a smaller JPG or PNG.', 'error');
+        return;
+      }
+      setMyAvatarData(compressed);
+      setMyAvatarStyle('custom');
+    } finally {
+      setAvatarLoading(false);
+    }
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      await updateMemberProfile(household.id, currentMember.uid, {
+        displayName: myName,
+        bio: myBio,
+        colorIndex: myColor,
+        avatarStyle: myAvatarStyle,
+        avatarData: myAvatarData,
+      });
+      notify('Profile updated.', 'sage');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
     } finally {
-      setSavingName(false);
+      setSavingProfile(false);
     }
   }
 
@@ -237,6 +274,8 @@ export function SettingsView({
 
         <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg w-fit flex-wrap">
           {([
+            ['profile', 'Profile'],
+            ['appearance', 'Theme'],
             ['members', 'Members'],
             ...(isAdmin
               ? ([
@@ -260,82 +299,266 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* MEMBERS & PROFILE */}
-      {tab === 'members' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <form
-              onSubmit={handleSaveMyName}
-              className="border border-line bg-panel rounded-xl p-6 space-y-4"
-            >
-              <h2 className="font-serif text-2xl text-gold-bright">Your profile</h2>
-              <div>
-                <label htmlFor="myDisplay" className="block text-xs text-stone mb-1.5">
-                  Display name
-                </label>
-                <input
-                  id="myDisplay"
-                  type="text"
-                  required
-                  maxLength={SCHEMA_LIMITS.DISPLAY_NAME_MAX}
-                  value={myName}
-                  onChange={(e) => setMyName(e.target.value)}
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2 text-sm text-ivory"
-                />
-              </div>
-              <p className="text-xs text-stone-dim">
-                Role: <span className="text-gold-bright capitalize">{currentMember.role}</span> · {user.email}
-              </p>
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <button
-                  type="submit"
-                  disabled={savingName}
-                  className="px-4 py-2 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {savingName ? 'Saving…' : 'Save name'}
-                </button>
-                {currentMember.uid !== household.ownerId && (
+      {/* PROFILE CUSTOMISATION */}
+      {tab === 'profile' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveProfile}
+            className="lg:col-span-7 border border-line bg-panel rounded-xl p-6 space-y-5"
+          >
+            <h2 className="font-serif text-2xl text-gold-bright">Customise your profile</h2>
+
+            <div className="flex flex-wrap items-center gap-4 pb-4 border-b border-line">
+              <MemberAvatar
+                member={{
+                  displayName: myName || currentMember.displayName,
+                  photoURL: currentMember.photoURL,
+                  colorIndex: myColor,
+                  avatarData: myAvatarData,
+                  avatarStyle: myAvatarStyle,
+                }}
+                size={68}
+              />
+              <div className="space-y-2 flex-1 min-w-[200px]">
+                <p className="text-xs text-stone">Avatar style</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentMember.photoURL && (
+                    <button
+                      type="button"
+                      onClick={() => setMyAvatarStyle('photo')}
+                      className={`px-3 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                        myAvatarStyle === 'photo'
+                          ? 'border-gold bg-gold/12 text-gold-bright'
+                          : 'border-line text-stone hover:text-ivory'
+                      }`}
+                    >
+                      Google photo
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={handleLeave}
-                    className="text-xs text-terracotta hover:underline cursor-pointer"
+                    onClick={() => setMyAvatarStyle('initials')}
+                    className={`px-3 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                      myAvatarStyle === 'initials'
+                        ? 'border-gold bg-gold/12 text-gold-bright'
+                        : 'border-line text-stone hover:text-ivory'
+                    }`}
                   >
-                    Leave household
+                    Monogram
                   </button>
-                )}
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-line-strong text-ivory hover:bg-panel-hover cursor-pointer transition-colors">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{avatarLoading ? 'Uploading…' : 'Upload photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
               </div>
-            </form>
+            </div>
 
-            <div className="border border-line bg-panel rounded-xl p-6 space-y-4">
-              <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
-              <p className="text-sm text-stone">
-                Share this code so family or housemates can sign in with Google and join as Members.
-              </p>
-              <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-                <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                  {household.inviteCode}
+            <div>
+              <label htmlFor="myDisplay" className="block text-xs text-stone mb-1.5">
+                Display name
+              </label>
+              <input
+                id="myDisplay"
+                type="text"
+                required
+                maxLength={SCHEMA_LIMITS.DISPLAY_NAME_MAX}
+                value={myName}
+                onChange={(e) => setMyName(e.target.value)}
+                className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="myBio" className="block text-xs text-stone mb-1.5">
+                Short bio or focus motto
+              </label>
+              <input
+                id="myBio"
+                type="text"
+                maxLength={SCHEMA_LIMITS.BIO_MAX}
+                value={myBio}
+                onChange={(e) => setMyBio(e.target.value)}
+                placeholder="e.g. Consistency over intensity"
+                className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs text-stone">
+                Accent colour ·{' '}
+                <span className="text-gold-bright">
+                  {MEMBER_COLORS[myColor % MEMBER_COLORS.length].name}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleCopyInvite}
-                  className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </button>
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {MEMBER_COLORS.map((c, idx) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setMyColor(idx)}
+                    aria-label={c.name}
+                    title={c.name}
+                    className={`w-8 h-8 rounded-full border-2 flex items-center justify-center cursor-pointer transition-transform ${
+                      myColor === idx ? 'scale-110 border-ivory' : 'border-transparent hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  >
+                    {myColor === idx && <Check className="w-4 h-4 text-white drop-shadow" />}
+                  </button>
+                ))}
               </div>
-              {isAdmin && (
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-line">
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-5 py-2.5 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {savingProfile ? 'Saving…' : 'Save profile'}
+              </button>
+              {currentMember.uid !== household.ownerId && (
                 <button
                   type="button"
-                  onClick={handleRotateInvite}
-                  disabled={rotating}
-                  className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
+                  onClick={handleLeave}
+                  className="text-xs text-terracotta hover:underline cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
+                  Leave household
                 </button>
               )}
             </div>
+          </form>
+
+          <div className="lg:col-span-5 border border-line bg-panel rounded-xl p-6 space-y-4">
+            <p className="text-xs text-stone-dim uppercase tracking-wider">Member preview</p>
+            <div className="flex items-center gap-4">
+              <MemberAvatar
+                member={{
+                  displayName: myName || currentMember.displayName,
+                  photoURL: currentMember.photoURL,
+                  colorIndex: myColor,
+                  avatarData: myAvatarData,
+                  avatarStyle: myAvatarStyle,
+                }}
+                size={56}
+              />
+              <div className="min-w-0">
+                <p className="font-serif text-2xl text-gold-bright truncate">
+                  {myName || currentMember.displayName}
+                </p>
+                <p className="text-xs text-stone capitalize">
+                  {currentMember.role} · {household.name}
+                </p>
+              </div>
+            </div>
+            {myBio && (
+              <p className="text-sm text-stone italic border-t border-line pt-3">“{myBio}”</p>
+            )}
+            <p className="text-xs text-stone-dim border-t border-line pt-3">{user.email}</p>
+          </div>
+        </div>
+      )}
+
+      {/* APPLICATION THEME */}
+      {tab === 'appearance' && (
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-serif text-2xl text-gold-bright">Application theme</h2>
+            <p className="text-sm text-stone mt-1">
+              Choose a palette for this device. Changes apply immediately across every view.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {THEME_OPTIONS.map((opt) => {
+              const selected = theme === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onThemeChange(opt.id);
+                    notify(`Switched theme to ${opt.name}.`, 'gold');
+                  }}
+                  className={`text-left border rounded-xl p-5 transition-colors cursor-pointer space-y-4 ${
+                    selected
+                      ? 'border-gold bg-panel-elevated'
+                      : 'border-line bg-panel hover:bg-panel-hover'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-serif text-2xl text-gold-bright leading-tight">
+                        {opt.name}
+                      </p>
+                      <p className="text-xs text-stone-dim capitalize mt-0.5">{opt.mode} theme</p>
+                    </div>
+                    {selected && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-gold">
+                        <Check className="w-4 h-4" />
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-stone leading-relaxed">{opt.subtitle}</p>
+                  <div className="flex items-center gap-2 pt-1">
+                    {[opt.swatches.bg, opt.swatches.panel, opt.swatches.accent, opt.swatches.text].map(
+                      (hex, i) => (
+                        <span
+                          key={`${opt.id}-${i}`}
+                          className="h-6 flex-1 rounded border border-black/15"
+                          style={{ backgroundColor: hex }}
+                          aria-hidden="true"
+                        />
+                      )
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* MEMBERS & INVITE */}
+      {tab === 'members' && (
+        <div className="space-y-6">
+          <div className="border border-line bg-panel rounded-xl p-6 space-y-4 max-w-xl">
+            <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
+            <p className="text-sm text-stone">
+              Share this code so family or housemates can sign in with Google and join as Members.
+            </p>
+            <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
+              <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
+                {household.inviteCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </button>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleRotateInvite}
+                disabled={rotating}
+                className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
+              </button>
+            )}
           </div>
 
           <section className="border border-line bg-panel rounded-xl overflow-x-auto">
@@ -355,14 +578,26 @@ export function SettingsView({
                       key={m.uid}
                       className="border-b border-line/60 last:border-b-0 hover:bg-panel-elevated/40"
                     >
-                      <td className="py-3 px-4 text-ivory font-medium">
-                        {m.displayName}
-                        {m.uid === currentMember.uid && (
-                          <span className="text-xs text-stone-dim ml-2">(you)</span>
-                        )}
-                        {isOwner && (
-                          <span className="text-xs text-gold ml-2">· Owner</span>
-                        )}
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <MemberAvatar member={m} size={32} />
+                          <div className="min-w-0">
+                            <p className="text-ivory font-medium">
+                              {m.displayName}
+                              {m.uid === currentMember.uid && (
+                                <span className="text-xs text-stone-dim ml-2">(you)</span>
+                              )}
+                              {isOwner && (
+                                <span className="text-xs text-gold ml-2">· Owner</span>
+                              )}
+                            </p>
+                            {m.bio && (
+                              <p className="text-xs text-stone-dim truncate max-w-[260px]">
+                                {m.bio}
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-xs capitalize text-stone">
                         {m.role}
