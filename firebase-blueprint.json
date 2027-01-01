@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile isolating email and active household reference.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "activeHouseholdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "activeHouseholdId", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Lookup document mapping a short uppercase invite code to a household ID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "householdId", "householdName", "createdBy", "active", "createdAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Core household currency configuration, cycle target, fee rules, and owner reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target": { "type": "number", "description": "Cycle target in Plancks (100 PLK = 1 QRK)" },
+        "feeCash": { "type": "number", "description": "Cash-out fee percentage (0-50)" },
+        "feeXfer": { "type": "number", "description": "Transfer burn fee percentage (0-50)" },
+        "sweep": { "type": "number", "description": "Unclaimed pool sweep percentage to vault (0-100)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "inviteCode", "ownerId", "target", "feeCash", "feeXfer", "sweep", "createdAt", "updatedAt"]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Non-PII member roster entry storing authoritative household role (admin or member).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "colorIndex": { "type": "number" },
+        "joinedViaCode": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]*$" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoURL", "role", "colorIndex", "joinedViaCode", "joinedAt", "updatedAt"]
+    },
+    "HouseholdTask": {
+      "title": "HouseholdTask",
+      "description": "Earning task rule defining reward amount in Plancks, cadence, and expected proof.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amt": { "type": "number", "description": "Reward in integer Plancks" },
+        "limit": { "type": "string", "enum": ["day", "any"] },
+        "proof": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "amt", "limit", "proof", "category", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HouseholdReward": {
+      "title": "HouseholdReward",
+      "description": "Custom reward catalog item redeemable for tokens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "costPlk": { "type": "number", "description": "Price in integer Plancks" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "cashBackedCents": { "type": "number", "description": "Optional NZD cents deducted from pool when approved (0 for non-cash perks)" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "costPlk", "category", "cashBackedCents", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Append-only household ledger entry with exact integer Plancks and NZD cents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["deposit", "earn", "cashout", "reward", "transfer", "close", "vault", "rule"] },
+        "by": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "note": { "type": "string", "maxLength": 300 },
+        "proofUrl": { "type": "string", "maxLength": 300 },
+        "photoData": { "type": "string", "maxLength": 80000 },
+        "amt": { "type": "number" },
+        "feePlk": { "type": "number" },
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "targetName": { "type": "string", "maxLength": 60 },
+        "taskId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "taskName": { "type": "string", "maxLength": 80 },
+        "rewardId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "rewardTitle": { "type": "string", "maxLength": 80 },
+        "incTotal": { "type": "number" },
+        "capex": { "type": "number" },
+        "opex": { "type": "number" },
+        "leftCents": { "type": "number" },
+        "netCents": { "type": "number" },
+        "feeCents": { "type": "number" },
+        "sweptCents": { "type": "number" },
+        "vaultCents": { "type": "number" },
+        "decidedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "decidedByName": { "type": "string", "maxLength": 60 },
+        "decisionNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "decidedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "type", "by", "byName", "status", "date", "note", "proofUrl", "photoData",
+        "amt", "feePlk", "targetUid", "targetName", "taskId", "taskName", "rewardId", "rewardTitle",
+        "incTotal", "capex", "opex", "leftCents", "netCents", "feeCents", "sweptCents", "vaultCents",
+        "decidedBy", "decidedByName", "decisionNote", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated to the owner."
+    },
+    "/inviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Household invite code lookup documents (get only, no listing)."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Household currency configuration and owner reference."
+    },
+    "/households/{householdId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/HouseholdMember" },
+      "description": "Non-PII household member roster and authoritative RBAC roles."
+    },
+    "/households/{householdId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/HouseholdTask" },
+      "description": "Household task rules for earning tokens."
+    },
+    "/households/{householdId}/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/HouseholdReward" },
+      "description": "Custom household reward catalog items."
+    },
+    "/households/{householdId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Append-only shared household currency ledger."
+    }
+  }
+}

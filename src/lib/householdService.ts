@@ -1,0 +1,912 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  DEFAULT_FEE_CASH,
+  DEFAULT_FEE_XFER,
+  DEFAULT_REWARDS,
+  DEFAULT_SWEEP_PCT,
+  DEFAULT_TARGET_PLK,
+  DEFAULT_TASKS,
+  PLK_PER_QRK,
+  generateInviteCode,
+  makeId,
+  quoteCashout,
+  sanitizeStr,
+  todayDateStr,
+} from './economy';
+import { OperationType, db, handleFirestoreError } from './firebase';
+import type {
+  DerivedEconomy,
+  Household,
+  HouseholdMember,
+  HouseholdReward,
+  HouseholdTask,
+  InviteCodeDoc,
+  LedgerTransaction,
+  MemberRole,
+  TaskLimit,
+  TxStatus,
+  TxType,
+  UserProfile,
+} from '../types';
+import { SCHEMA_LIMITS } from '../types';
+
+function emptyTxBase(
+  id: string,
+  type: TxType,
+  by: string,
+  byName: string,
+  status: TxStatus,
+  date: string
+) {
+  return {
+    id,
+    type,
+    by,
+    byName: sanitizeStr(byName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) || 'Member',
+    status,
+    date,
+    note: '',
+    proofUrl: '',
+    photoData: '',
+    amt: 0,
+    feePlk: 0,
+    targetUid: '',
+    targetName: '',
+    taskId: '',
+    taskName: '',
+    rewardId: '',
+    rewardTitle: '',
+    incTotal: 0,
+    capex: 0,
+    opex: 0,
+    leftCents: 0,
+    netCents: 0,
+    feeCents: 0,
+    sweptCents: 0,
+    vaultCents: 0,
+    decidedBy: status === 'approved' ? by : '',
+    decidedByName: status === 'approved' ? sanitizeStr(byName, SCHEMA_LIMITS.DISPLAY_NAME_MAX) : '',
+    decisionNote: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...(status === 'approved' ? { decidedAt: serverTimestamp() } : {}),
+  };
+}
+
+export async function ensureUserProfile(user: User): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  try {
+    const ref = doc(db, 'users', user.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfile;
+    }
+    const profile = {
+      uid: user.uid,
+      displayName: sanitizeStr(user.displayName || user.email?.split('@')[0] || 'Member', SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+      email: sanitizeStr(user.email || 'user@example.com', 120),
+      photoURL: sanitizeStr(user.photoURL || '', 500),
+      activeHouseholdId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(ref, profile);
+    return {
+      ...profile,
+      createdAt: undefined,
+      updatedAt: undefined,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+async function setActiveHouseholdOnUser(
+  user: User,
+  memberName: string,
+  householdId: string
+): Promise<void> {
+  const userRef = doc(db, 'users', user.uid);
+  const existingUser = await getDoc(userRef);
+  if (existingUser.exists()) {
+    await updateDoc(userRef, {
+      displayName: memberName,
+      activeHouseholdId: householdId,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(userRef, {
+      uid: user.uid,
+      displayName: memberName,
+      email: sanitizeStr(user.email || 'user@example.com', 120),
+      photoURL: sanitizeStr(user.photoURL || '', 500),
+      activeHouseholdId: householdId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function createHousehold(
+  user: User,
+  name: string,
+  targetQrk: number,
+  displayName?: string
+): Promise<string> {
+  const cleanName = sanitizeStr(name, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX);
+  if (!cleanName) throw new Error('Household name is required.');
+  const targetPlk = Math.max(
+    SCHEMA_LIMITS.TARGET_MIN_PLK,
+    Math.min(SCHEMA_LIMITS.TARGET_MAX_PLK, Math.round(targetQrk * PLK_PER_QRK) || DEFAULT_TARGET_PLK)
+  );
+  const memberName = sanitizeStr(
+    displayName || user.displayName || user.email?.split('@')[0] || 'Admin',
+    SCHEMA_LIMITS.DISPLAY_NAME_MAX
+  );
+
+  const householdId = makeId('hh');
+  const inviteCode = generateInviteCode(8);
+
+  // Batch 1: Core household, owner admin member, and invite code (3 docs = 8 rule lookups, safely < 20 limit)
+  const coreBatch = writeBatch(db);
+  coreBatch.set(doc(db, 'households', householdId), {
+    id: householdId,
+    name: cleanName,
+    inviteCode,
+    ownerId: user.uid,
+    target: targetPlk,
+    feeCash: DEFAULT_FEE_CASH,
+    feeXfer: DEFAULT_FEE_XFER,
+    sweep: DEFAULT_SWEEP_PCT,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  coreBatch.set(doc(db, 'households', householdId, 'members', user.uid), {
+    uid: user.uid,
+    displayName: memberName,
+    photoURL: sanitizeStr(user.photoURL || '', 500),
+    role: 'admin',
+    colorIndex: 0,
+    joinedViaCode: '',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  coreBatch.set(doc(db, 'inviteCodes', inviteCode), {
+    code: inviteCode,
+    householdId,
+    householdName: cleanName,
+    createdBy: user.uid,
+    active: true,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await coreBatch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${householdId}`);
+  }
+
+  // Batch 2+: Seed default tasks and rewards in small batches (<=4 docs each = <=8 rule lookups per batch)
+  const seedOps: Array<() => Promise<void>> = [];
+  for (let i = 0; i < DEFAULT_TASKS.length; i += 4) {
+    const chunk = DEFAULT_TASKS.slice(i, i + 4);
+    seedOps.push(async () => {
+      const b = writeBatch(db);
+      chunk.forEach((t, offset) => {
+        const taskId = `task-default-${i + offset + 1}`;
+        b.set(doc(db, 'households', householdId, 'tasks', taskId), {
+          id: taskId,
+          name: t.name,
+          amt: t.qrk * PLK_PER_QRK,
+          limit: t.limit,
+          proof: t.proof,
+          category: t.category,
+          active: true,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await b.commit();
+    });
+  }
+
+  for (let i = 0; i < DEFAULT_REWARDS.length; i += 4) {
+    const chunk = DEFAULT_REWARDS.slice(i, i + 4);
+    seedOps.push(async () => {
+      const b = writeBatch(db);
+      chunk.forEach((r, offset) => {
+        const rewardId = `reward-default-${i + offset + 1}`;
+        b.set(doc(db, 'households', householdId, 'rewards', rewardId), {
+          id: rewardId,
+          title: r.title,
+          description: r.description,
+          costPlk: r.costQrk * PLK_PER_QRK,
+          category: r.category,
+          cashBackedCents: Math.round(r.cashBackedNzd * 100),
+          active: true,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await b.commit();
+    });
+  }
+
+  try {
+    await Promise.all(seedOps.map((run) => run()));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/tasks`);
+  }
+
+  // Update activeHouseholdId on the user profile LAST, after core household + admin membership are committed
+  try {
+    await setActiveHouseholdOnUser(user, memberName, householdId);
+    return householdId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+export async function joinHouseholdByCode(
+  user: User,
+  rawCode: string,
+  displayName?: string
+): Promise<string> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < SCHEMA_LIMITS.INVITE_CODE_MIN || code.length > SCHEMA_LIMITS.INVITE_CODE_MAX) {
+    throw new Error('Please enter a valid 6–12 character invite code.');
+  }
+  const inviteRef = doc(db, 'inviteCodes', code);
+  let inviteData: InviteCodeDoc;
+  try {
+    const snap = await getDoc(inviteRef);
+    if (!snap.exists()) {
+      throw new Error('No household found for that invite code.');
+    }
+    inviteData = snap.data() as InviteCodeDoc;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('No household found')) throw err;
+    handleFirestoreError(err, OperationType.GET, `inviteCodes/${code}`);
+  }
+
+  if (!inviteData.active) {
+    throw new Error('That invite code has been deactivated. Ask an Admin for the latest code.');
+  }
+
+  const householdId = inviteData.householdId;
+  const memberName = sanitizeStr(
+    displayName || user.displayName || user.email?.split('@')[0] || 'Member',
+    SCHEMA_LIMITS.DISPLAY_NAME_MAX
+  );
+
+  // Check if user is already a member so we don't accidentally downgrade or overwrite
+  const memberRef = doc(db, 'households', householdId, 'members', user.uid);
+  let alreadyMember = false;
+  try {
+    const existingSnap = await getDoc(memberRef);
+    alreadyMember = existingSnap.exists();
+  } catch {
+    // Non-members cannot read member docs before joining, so proceed to create membership
+  }
+
+  if (!alreadyMember) {
+    const colorIndex = Math.floor(Math.random() * 7) + 1;
+    try {
+      await setDoc(memberRef, {
+        uid: user.uid,
+        displayName: memberName,
+        photoURL: sanitizeStr(user.photoURL || '', 500),
+        role: 'member',
+        colorIndex,
+        joinedViaCode: code,
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/members/${user.uid}`);
+    }
+  }
+
+  // Update activeHouseholdId on the user profile LAST, after membership is committed on the server
+  try {
+    await setActiveHouseholdOnUser(user, memberName, householdId);
+    return householdId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+export async function leaveHousehold(user: User, householdId: string): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'households', householdId, 'members', user.uid));
+  batch.update(doc(db, 'users', user.uid), {
+    activeHouseholdId: '',
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/members/${user.uid}`);
+  }
+}
+
+export async function submitEarnClaim(
+  householdId: string,
+  member: HouseholdMember,
+  task: HouseholdTask,
+  date: string,
+  note: string,
+  proofUrl: string,
+  photoData: string
+): Promise<void> {
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(id, 'earn', member.uid, member.displayName, 'pending', date),
+    taskId: task.id,
+    taskName: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
+    amt: task.amt,
+    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+    proofUrl: sanitizeStr(proofUrl, SCHEMA_LIMITS.PROOF_URL_MAX),
+    photoData: photoData.slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitCashoutRequest(
+  householdId: string,
+  member: HouseholdMember,
+  amtPlk: number,
+  note: string
+): Promise<void> {
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(id, 'cashout', member.uid, member.displayName, 'pending', todayDateStr()),
+    amt: Math.round(amtPlk),
+    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitRewardRedemption(
+  householdId: string,
+  member: HouseholdMember,
+  reward: HouseholdReward,
+  note: string
+): Promise<void> {
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(id, 'reward', member.uid, member.displayName, 'pending', todayDateStr()),
+    rewardId: reward.id,
+    rewardTitle: sanitizeStr(reward.title, SCHEMA_LIMITS.REWARD_TITLE_MAX),
+    amt: reward.costPlk,
+    netCents: reward.cashBackedCents,
+    note: sanitizeStr(note || reward.description, SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitTransfer(
+  householdId: string,
+  sender: HouseholdMember,
+  recipient: HouseholdMember,
+  amtPlk: number,
+  feeXferPct: number,
+  terms: string
+): Promise<void> {
+  const id = makeId('tx');
+  const cleanAmt = Math.round(amtPlk);
+  const feePlk = Math.round((cleanAmt * feeXferPct) / 100);
+  const payload = {
+    ...emptyTxBase(id, 'transfer', sender.uid, sender.displayName, 'pending', todayDateStr()),
+    amt: cleanAmt,
+    feePlk,
+    targetUid: recipient.uid,
+    targetName: sanitizeStr(recipient.displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+    note: sanitizeStr(terms, SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitPaydayDeposit(
+  householdId: string,
+  admin: HouseholdMember,
+  incTotalCents: number,
+  capexCents: number,
+  opexCents: number,
+  note: string,
+  approveImmediately = true
+): Promise<void> {
+  const leftCents = Math.max(0, incTotalCents - capexCents - opexCents);
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(
+      id,
+      'deposit',
+      admin.uid,
+      admin.displayName,
+      approveImmediately ? 'approved' : 'pending',
+      todayDateStr()
+    ),
+    incTotal: Math.round(incTotalCents),
+    capex: Math.round(capexCents),
+    opex: Math.round(opexCents),
+    leftCents: Math.round(leftCents),
+    note: sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitCycleClose(
+  householdId: string,
+  admin: HouseholdMember,
+  sweptCents: number,
+  note: string,
+  approveImmediately = true
+): Promise<void> {
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(
+      id,
+      'close',
+      admin.uid,
+      admin.displayName,
+      approveImmediately ? 'approved' : 'pending',
+      todayDateStr()
+    ),
+    sweptCents: approveImmediately ? Math.max(0, Math.round(sweptCents)) : 0,
+    note: sanitizeStr(note || 'End of pay cycle sweep to savings vault', SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function submitVaultWithdrawal(
+  householdId: string,
+  admin: HouseholdMember,
+  vaultCents: number,
+  purpose: string,
+  approveImmediately = true
+): Promise<void> {
+  const id = makeId('tx');
+  const payload = {
+    ...emptyTxBase(
+      id,
+      'vault',
+      admin.uid,
+      admin.displayName,
+      approveImmediately ? 'approved' : 'pending',
+      todayDateStr()
+    ),
+    vaultCents: Math.round(vaultCents),
+    note: sanitizeStr(purpose, SCHEMA_LIMITS.NOTE_MAX),
+  };
+  try {
+    await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
+  }
+}
+
+export async function decideTransaction(
+  household: Household,
+  tx: LedgerTransaction,
+  actor: HouseholdMember,
+  status: 'approved' | 'rejected' | 'cancelled',
+  economy: DerivedEconomy,
+  decisionNote = ''
+): Promise<void> {
+  if (tx.status !== 'pending') {
+    throw new Error('This transaction has already been finalized.');
+  }
+
+  const ref = doc(db, 'households', household.id, 'transactions', tx.id);
+  const cleanDecisionNote = sanitizeStr(decisionNote, SCHEMA_LIMITS.DECISION_NOTE_MAX);
+
+  if (status === 'cancelled') {
+    try {
+      await updateDoc(ref, {
+        status: 'cancelled',
+        decidedBy: actor.uid,
+        decidedByName: actor.displayName,
+        updatedAt: serverTimestamp(),
+        decidedAt: serverTimestamp(),
+      });
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/transactions/${tx.id}`);
+    }
+  }
+
+  let netCents = tx.netCents;
+  let feeCents = tx.feeCents;
+  let sweptCents = tx.sweptCents;
+
+  if (status === 'approved') {
+    if (tx.type === 'cashout' || tx.type === 'reward' || tx.type === 'transfer') {
+      const bal = economy.balances[tx.by] ?? 0;
+      if (bal < tx.amt) {
+        throw new Error(`${tx.byName} does not have enough tokens to cover this request.`);
+      }
+    }
+    if (tx.type === 'cashout') {
+      const q = quoteCashout(economy.rateCentsPerPlk, household.feeCash, tx.amt);
+      if (q.netCents > economy.poolCents) {
+        throw new Error('The reward pool does not hold enough NZD for this cash-out.');
+      }
+      netCents = q.netCents;
+      feeCents = q.feeCents;
+    }
+    if (tx.type === 'reward' && tx.netCents > economy.poolCents) {
+      throw new Error('The reward pool does not hold enough NZD for this cash-backed reward.');
+    }
+    if (tx.type === 'close') {
+      sweptCents = economy.sweepableCents;
+    }
+    if (tx.type === 'vault' && tx.vaultCents > economy.vaultCents) {
+      throw new Error('The savings vault does not hold enough NZD.');
+    }
+  }
+
+  try {
+    await updateDoc(ref, {
+      status,
+      decidedBy: actor.uid,
+      decidedByName: actor.displayName,
+      decisionNote: cleanDecisionNote,
+      netCents,
+      feeCents,
+      sweptCents,
+      updatedAt: serverTimestamp(),
+      decidedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/transactions/${tx.id}`);
+  }
+}
+
+export async function saveTask(
+  householdId: string,
+  adminUid: string,
+  input: {
+    id?: string;
+    name: string;
+    qrk: number;
+    limit: TaskLimit;
+    proof: string;
+    category: string;
+    active: boolean;
+  }
+): Promise<void> {
+  const id = input.id || makeId('task');
+  const amt = Math.max(
+    SCHEMA_LIMITS.TASK_AMT_MIN_PLK,
+    Math.min(SCHEMA_LIMITS.TASK_AMT_MAX_PLK, Math.round(input.qrk * PLK_PER_QRK))
+  );
+  const ref = doc(db, 'households', householdId, 'tasks', id);
+  try {
+    if (input.id) {
+      await updateDoc(ref, {
+        name: sanitizeStr(input.name, SCHEMA_LIMITS.TASK_NAME_MAX),
+        amt,
+        limit: input.limit,
+        proof: sanitizeStr(input.proof, SCHEMA_LIMITS.TASK_PROOF_MAX),
+        category: sanitizeStr(input.category || 'General', SCHEMA_LIMITS.CATEGORY_MAX),
+        active: input.active,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        name: sanitizeStr(input.name, SCHEMA_LIMITS.TASK_NAME_MAX),
+        amt,
+        limit: input.limit,
+        proof: sanitizeStr(input.proof, SCHEMA_LIMITS.TASK_PROOF_MAX),
+        category: sanitizeStr(input.category || 'General', SCHEMA_LIMITS.CATEGORY_MAX),
+        active: input.active,
+        createdBy: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/tasks/${id}`);
+  }
+}
+
+export async function deleteTask(householdId: string, taskId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'tasks', taskId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/tasks/${taskId}`);
+  }
+}
+
+export async function saveReward(
+  householdId: string,
+  adminUid: string,
+  input: {
+    id?: string;
+    title: string;
+    description: string;
+    costQrk: number;
+    category: string;
+    cashBackedNzd: number;
+    active: boolean;
+  }
+): Promise<void> {
+  const id = input.id || makeId('rwd');
+  const costPlk = Math.max(
+    SCHEMA_LIMITS.REWARD_COST_MIN_PLK,
+    Math.min(SCHEMA_LIMITS.REWARD_COST_MAX_PLK, Math.round(input.costQrk * PLK_PER_QRK))
+  );
+  const cashBackedCents = Math.max(0, Math.round((input.cashBackedNzd || 0) * 100));
+  const ref = doc(db, 'households', householdId, 'rewards', id);
+  try {
+    if (input.id) {
+      await updateDoc(ref, {
+        title: sanitizeStr(input.title, SCHEMA_LIMITS.REWARD_TITLE_MAX),
+        description: sanitizeStr(input.description, SCHEMA_LIMITS.REWARD_DESC_MAX),
+        costPlk,
+        category: sanitizeStr(input.category || 'Perk', SCHEMA_LIMITS.CATEGORY_MAX),
+        cashBackedCents,
+        active: input.active,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        title: sanitizeStr(input.title, SCHEMA_LIMITS.REWARD_TITLE_MAX),
+        description: sanitizeStr(input.description, SCHEMA_LIMITS.REWARD_DESC_MAX),
+        costPlk,
+        category: sanitizeStr(input.category || 'Perk', SCHEMA_LIMITS.CATEGORY_MAX),
+        cashBackedCents,
+        active: input.active,
+        createdBy: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/rewards/${id}`);
+  }
+}
+
+export async function deleteReward(householdId: string, rewardId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'rewards', rewardId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/rewards/${rewardId}`);
+  }
+}
+
+export async function updateHouseholdSettings(
+  household: Household,
+  admin: HouseholdMember,
+  patch: {
+    name: string;
+    targetQrk: number;
+    feeCash: number;
+    feeXfer: number;
+    sweep: number;
+  }
+): Promise<void> {
+  const cleanName = sanitizeStr(patch.name, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX);
+  const targetPlk = Math.max(
+    SCHEMA_LIMITS.TARGET_MIN_PLK,
+    Math.min(SCHEMA_LIMITS.TARGET_MAX_PLK, Math.round(patch.targetQrk * PLK_PER_QRK))
+  );
+  const feeCash = Math.max(0, Math.min(SCHEMA_LIMITS.FEE_MAX_PCT, Number(patch.feeCash) || 0));
+  const feeXfer = Math.max(0, Math.min(SCHEMA_LIMITS.FEE_MAX_PCT, Number(patch.feeXfer) || 0));
+  const sweep = Math.max(0, Math.min(SCHEMA_LIMITS.SWEEP_MAX_PCT, Number(patch.sweep) || 0));
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'households', household.id), {
+    name: cleanName,
+    target: targetPlk,
+    feeCash,
+    feeXfer,
+    sweep,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (cleanName !== household.name) {
+    batch.update(doc(db, 'inviteCodes', household.inviteCode), {
+      householdName: cleanName,
+    });
+  }
+
+  const txId = makeId('tx');
+  batch.set(doc(db, 'households', household.id, 'transactions', txId), {
+    ...emptyTxBase(txId, 'rule', admin.uid, admin.displayName, 'approved', todayDateStr()),
+    note: sanitizeStr(
+      `Rules updated: ${cleanName}, target ${patch.targetQrk} QRK, sweep ${sweep}%, cash-out fee ${feeCash}%, transfer fee ${feeXfer}%`,
+      SCHEMA_LIMITS.NOTE_MAX
+    ),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${household.id}`);
+  }
+}
+
+export async function rotateInviteCode(
+  household: Household,
+  adminUid: string
+): Promise<string> {
+  const newCode = generateInviteCode(8);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'inviteCodes', household.inviteCode), {
+    active: false,
+  });
+  batch.set(doc(db, 'inviteCodes', newCode), {
+    code: newCode,
+    householdId: household.id,
+    householdName: household.name,
+    createdBy: adminUid,
+    active: true,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'households', household.id), {
+    inviteCode: newCode,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+    return newCode;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `inviteCodes/${newCode}`);
+  }
+}
+
+export async function updateMemberRole(
+  householdId: string,
+  memberId: string,
+  role: MemberRole
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'members', memberId), {
+      role,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/members/${memberId}`);
+  }
+}
+
+export async function updateMemberDisplayName(
+  householdId: string,
+  memberId: string,
+  displayName: string,
+  isSelf: boolean
+): Promise<void> {
+  const clean = sanitizeStr(displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
+  if (!clean) return;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'households', householdId, 'members', memberId), {
+    displayName: clean,
+    updatedAt: serverTimestamp(),
+  });
+  if (isSelf) {
+    batch.update(doc(db, 'users', memberId), {
+      displayName: clean,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/members/${memberId}`);
+  }
+}
+
+export async function removeHouseholdMember(
+  householdId: string,
+  memberId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'members', memberId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/members/${memberId}`);
+  }
+}
+
+/** Explicit one-click sample ledger loader for Admins exploring an empty household (<= 6 docs) */
+export async function seedSampleLedgerEntries(
+  household: Household,
+  admin: HouseholdMember,
+  tasks: HouseholdTask[]
+): Promise<void> {
+  const batch = writeBatch(db);
+  const date = todayDateStr();
+
+  const depId = makeId('tx');
+  batch.set(doc(db, 'households', household.id, 'transactions', depId), {
+    ...emptyTxBase(depId, 'deposit', admin.uid, admin.displayName, 'approved', date),
+    incTotal: 500000,
+    capex: 80000,
+    opex: 360000,
+    leftCents: 60000,
+    note: 'Sample fortnightly household pay day',
+  });
+
+  const sampleTasks = tasks.filter((t) => t.active).slice(0, 4);
+  for (const t of sampleTasks) {
+    const id = makeId('tx');
+    batch.set(doc(db, 'households', household.id, 'transactions', id), {
+      ...emptyTxBase(id, 'earn', admin.uid, admin.displayName, 'approved', date),
+      taskId: t.id,
+      taskName: t.name,
+      amt: t.amt,
+      note: `Sample proof: ${t.proof}`,
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `households/${household.id}/transactions`);
+  }
+}
+
+export function exportLedgerJson(household: Household, transactions: LedgerTransaction[]): void {
+  const clean = transactions.map((t) => ({
+    ...t,
+    createdAt:
+      t.createdAt && typeof t.createdAt.toDate === 'function'
+        ? t.createdAt.toDate().toISOString()
+        : null,
+    updatedAt:
+      t.updatedAt && typeof t.updatedAt.toDate === 'function'
+        ? t.updatedAt.toDate().toISOString()
+        : null,
+    decidedAt:
+      t.decidedAt && typeof t.decidedAt.toDate === 'function'
+        ? t.decidedAt.toDate().toISOString()
+        : null,
+  }));
+  const blob = new Blob([JSON.stringify({ household: household.name, exportedAt: new Date().toISOString(), transactions: clean }, null, 2)], {
+    type: 'application/json',
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `molecular-ledger-${todayDateStr()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}

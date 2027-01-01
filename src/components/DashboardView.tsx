@@ -1,0 +1,477 @@
+import { useState } from 'react';
+import { Check, ExternalLink, X } from 'lucide-react';
+import {
+  formatNzd,
+  formatQrk,
+  formatShortDate,
+  getMemberColor,
+  quoteCashout,
+} from '../lib/economy';
+import { friendlyFirestoreMessage } from '../lib/firebase';
+import { decideTransaction, seedSampleLedgerEntries } from '../lib/householdService';
+import type {
+  AppView,
+  DerivedEconomy,
+  Household,
+  HouseholdMember,
+  HouseholdTask,
+  LedgerTransaction,
+} from '../types';
+
+interface DashboardViewProps {
+  household: Household;
+  currentMember: HouseholdMember;
+  economy: DerivedEconomy;
+  tasks: HouseholdTask[];
+  transactions: LedgerTransaction[];
+  onNavigate: (view: AppView) => void;
+  notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
+}
+
+export function DashboardView({
+  household,
+  currentMember,
+  economy,
+  tasks,
+  transactions,
+  onNavigate,
+  notify,
+}: DashboardViewProps) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
+  const [seeding, setSeeding] = useState(false);
+
+  const isAdmin = currentMember.role === 'admin';
+  const myBalPlk = economy.balances[currentMember.uid] ?? 0;
+  const myPendingPlk = economy.pendingOutflows[currentMember.uid] ?? 0;
+  const myNzdCents = Math.floor(myBalPlk * economy.rateCentsPerPlk);
+
+  const pending = transactions.filter((t) => t.status === 'pending');
+  const recent = transactions.slice(0, 6);
+
+  async function handleDecision(
+    tx: LedgerTransaction,
+    status: 'approved' | 'rejected' | 'cancelled'
+  ) {
+    setBusyId(tx.id);
+    try {
+      await decideTransaction(
+        household,
+        tx,
+        currentMember,
+        status,
+        economy,
+        decisionNotes[tx.id] || ''
+      );
+      setDecisionNotes((prev) => {
+        const next = { ...prev };
+        delete next[tx.id];
+        return next;
+      });
+      notify(
+        status === 'approved'
+          ? 'Transaction approved and recorded.'
+          : status === 'rejected'
+          ? 'Transaction declined.'
+          : 'Request cancelled.',
+        status === 'approved' ? 'sage' : 'gold'
+      );
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSeedSample() {
+    setSeeding(true);
+    try {
+      await seedSampleLedgerEntries(household, currentMember, tasks);
+      notify('Sample payday and habit entries added.', 'sage');
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  function txSummary(tx: LedgerTransaction): { title: string; detail: string; value: string } {
+    switch (tx.type) {
+      case 'earn':
+        return {
+          title: tx.taskName || 'Task claim',
+          detail: tx.note || 'Proof attached',
+          value: `+${formatQrk(tx.amt)}`,
+        };
+      case 'cashout': {
+        const est = quoteCashout(economy.rateCentsPerPlk, household.feeCash, tx.amt);
+        return {
+          title: 'NZD cash-out',
+          detail: tx.note || 'Pool redemption',
+          value: `−${formatQrk(tx.amt)} · ≈ ${formatNzd(tx.status === 'approved' ? tx.netCents : est.netCents)}`,
+        };
+      }
+      case 'reward':
+        return {
+          title: tx.rewardTitle || 'Reward redemption',
+          detail: tx.note || (tx.netCents > 0 ? `Cash-backed ${formatNzd(tx.netCents)}` : 'Household perk'),
+          value: `−${formatQrk(tx.amt)}`,
+        };
+      case 'transfer':
+        return {
+          title: `Transfer to ${tx.targetName || 'member'}`,
+          detail: tx.note || 'Peer agreement',
+          value: `${formatQrk(tx.amt)} · fee ${formatQrk(tx.feePlk)}`,
+        };
+      case 'deposit':
+        return {
+          title: 'Pay day deposit',
+          detail: tx.note || `Income ${formatNzd(tx.incTotal)}`,
+          value: `+${formatNzd(tx.leftCents)}`,
+        };
+      case 'close':
+        return {
+          title: 'Cycle close sweep',
+          detail: tx.note || 'Unclaimed pool moved to vault',
+          value: formatNzd(tx.status === 'approved' ? tx.sweptCents : economy.sweepableCents),
+        };
+      case 'vault':
+        return {
+          title: 'Vault withdrawal',
+          detail: tx.note || 'Approved purpose',
+          value: `−${formatNzd(tx.vaultCents)}`,
+        };
+      default:
+        return {
+          title: 'Rule update',
+          detail: tx.note || 'Settings updated',
+          value: '—',
+        };
+    }
+  }
+
+  return (
+    <div className="space-y-10">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium tracking-[0.18em] uppercase text-gold mb-1">
+            Household Treasury
+          </p>
+          <h1 className="font-serif text-4xl sm:text-5xl text-gold-bright leading-tight">
+            {household.name}
+          </h1>
+          <p className="text-sm text-stone mt-1">
+            Cycle target {formatQrk(household.target)} · Cash-out fee {household.feeCash}% · Transfer fee {household.feeXfer}%
+          </p>
+        </div>
+        {isAdmin && transactions.length === 0 && (
+          <button
+            type="button"
+            onClick={handleSeedSample}
+            disabled={seeding}
+            className="px-4 py-2 border border-line-strong text-gold-bright text-sm rounded-lg hover:bg-panel-elevated transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {seeding ? 'Loading sample…' : 'Load sample cycle'}
+          </button>
+        )}
+      </div>
+
+      {/* KPI Row — 4 balanced metrics, single elevation, tabular figures */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="border border-line bg-panel rounded-xl p-5">
+          <p className="text-xs text-stone mb-2">Reward pool</p>
+          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+            {formatNzd(economy.poolCents)}
+          </p>
+          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
+            {formatQrk(economy.basePlk)} supply base
+          </p>
+        </div>
+
+        <div className="border border-line bg-panel rounded-xl p-5">
+          <p className="text-xs text-stone mb-2">Savings vault</p>
+          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+            {formatNzd(economy.vaultCents)}
+          </p>
+          <p className="text-xs text-stone-dim mt-2">
+            {household.sweep}% unclaimed sweep at close
+          </p>
+        </div>
+
+        <div className="border border-line bg-panel rounded-xl p-5">
+          <p className="text-xs text-stone mb-2">Your wallet</p>
+          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+            ℏ {formatQrk(myBalPlk, false)}
+          </p>
+          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
+            QRK · worth {formatNzd(myNzdCents)}
+            {myPendingPlk > 0 ? ` · ${formatQrk(myPendingPlk)} pending` : ''}
+          </p>
+        </div>
+
+        <div className="border border-line bg-panel rounded-xl p-5">
+          <p className="text-xs text-stone mb-2">Exchange rate</p>
+          <p className="font-serif text-3xl text-gold-bright tabular-nums">
+            {formatNzd(economy.nclValueCents)}
+          </p>
+          <p className="text-xs text-stone-dim mt-2 font-mono tabular-nums">
+            per 1 NCL (100 QRK)
+          </p>
+        </div>
+      </div>
+
+      {/* Claims on the pool bar */}
+      <section className="border border-line bg-panel rounded-xl p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+          <h2 className="font-serif text-2xl text-gold-bright">Claims on the pool</h2>
+          <span className="font-mono text-xs text-stone tabular-nums">
+            {formatQrk(economy.supplyPlk)} issued · {economy.unclaimedPct.toFixed(1)}% unclaimed
+          </span>
+        </div>
+
+        <div className="h-3.5 w-full rounded-sm overflow-hidden bg-panel-elevated flex gap-[2px]">
+          {economy.memberShares.map((m) => (
+            <div
+              key={m.uid}
+              style={{
+                width: `${Math.max(0, Math.min(100, m.claimPct))}%`,
+                backgroundColor: getMemberColor(m.colorIndex),
+              }}
+              title={`${m.displayName}: ${m.claimPct.toFixed(2)}%`}
+              className="h-full transition-all duration-300"
+            />
+          ))}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-stone">
+          {economy.memberShares.map((m) => (
+            <div key={m.uid} className="flex items-center gap-2">
+              <span
+                className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                style={{ backgroundColor: getMemberColor(m.colorIndex) }}
+                aria-hidden="true"
+              />
+              <span className="text-ivory">{m.displayName}</span>
+              <span className="font-mono tabular-nums text-stone-dim">
+                {formatQrk(m.balPlk)} ({m.claimPct.toFixed(1)}%)
+              </span>
+            </div>
+          ))}
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-panel-elevated border border-line shrink-0" aria-hidden="true" />
+            <span>Unclaimed</span>
+            <span className="font-mono tabular-nums text-stone-dim">
+              {economy.unclaimedPct.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+
+        {economy.hasNegativeWarning && (
+          <p className="mt-4 text-xs text-terracotta">
+            Warning: A wallet, pool, or vault balance is below zero. Please review recent ledger entries with an Admin.
+          </p>
+        )}
+      </section>
+
+      {/* Approval Queue */}
+      <section>
+        <div className="flex items-baseline justify-between gap-4 mb-4">
+          <h2 className="font-serif text-2xl text-gold-bright">Waiting for approval</h2>
+          <span className="text-xs text-stone font-mono tabular-nums">
+            {pending.length} pending
+          </span>
+        </div>
+
+        {pending.length === 0 ? (
+          <div className="border border-line bg-panel rounded-xl px-6 py-8 text-sm text-stone flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <span>No claims or redemptions are waiting for review.</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('earn')}
+                className="px-4 py-2 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Submit a claim
+              </button>
+              {isAdmin && economy.poolCents === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('treasury')}
+                  className="px-4 py-2 border border-line-strong text-gold-bright text-xs rounded-lg hover:bg-panel-elevated transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Record pay day
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {pending.map((tx) => {
+              const info = txSummary(tx);
+              const isMine = tx.by === currentMember.uid;
+              const isBusy = busyId === tx.id;
+              return (
+                <div
+                  key={tx.id}
+                  className="border border-line bg-panel rounded-xl p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-sm font-semibold text-gold-bright">{info.title}</span>
+                      <span className="font-mono text-xs text-gold tabular-nums whitespace-nowrap">
+                        {info.value}
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-dim">
+                      {tx.byName} · {formatShortDate(tx.date)} · Pending review
+                    </p>
+                    <p className="text-sm text-stone leading-relaxed break-words">
+                      {info.detail}
+                    </p>
+                    {tx.proofUrl && (
+                      <a
+                        href={tx.proofUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright underline underline-offset-4"
+                      >
+                        <span>View proof link</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    {tx.photoData && (
+                      <img
+                        src={tx.photoData}
+                        alt={`Proof submitted by ${tx.byName}`}
+                        referrerPolicy="no-referrer"
+                        className="mt-2 max-h-36 rounded-lg border border-line object-cover"
+                      />
+                    )}
+                  </div>
+
+                  <div className="pt-3 border-t border-line space-y-3">
+                    {isAdmin && (
+                      <input
+                        type="text"
+                        maxLength={200}
+                        placeholder="Optional decision note…"
+                        value={decisionNotes[tx.id] || ''}
+                        onChange={(e) =>
+                          setDecisionNotes((prev) => ({ ...prev, [tx.id]: e.target.value }))
+                        }
+                        className="w-full bg-obsidian border border-line rounded-lg px-3 py-1.5 text-xs text-ivory placeholder:text-stone-dim"
+                      />
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {isAdmin ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDecision(tx, 'approved')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gold text-obsidian text-xs font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDecision(tx, 'rejected')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 border border-line-strong text-terracotta text-xs rounded-lg hover:bg-panel-elevated transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Decline</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-stone-dim">Waiting for Admin approval</span>
+                      )}
+
+                      {isMine && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleDecision(tx, 'cancelled')}
+                          className="text-xs text-stone hover:text-terracotta transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel request
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Recent Ledger Activity */}
+      <section>
+        <div className="flex items-baseline justify-between gap-4 mb-4">
+          <h2 className="font-serif text-2xl text-gold-bright">Recent activity</h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('ledger')}
+            className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer whitespace-nowrap"
+          >
+            View full ledger
+          </button>
+        </div>
+
+        <div className="border border-line bg-panel rounded-xl overflow-x-auto">
+          <table className="w-full min-w-[600px] text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-line text-xs text-stone">
+                <th className="py-3 px-4 font-medium">Date</th>
+                <th className="py-3 px-4 font-medium">Member</th>
+                <th className="py-3 px-4 font-medium">Entry</th>
+                <th className="py-3 px-4 font-medium text-right">Amount</th>
+                <th className="py-3 px-4 font-medium text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recent.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 px-4 text-center text-stone text-sm">
+                    No ledger entries yet. {isAdmin ? 'Record a pay day or load a sample cycle to get started.' : 'Submit your first completed task to earn tokens.'}
+                  </td>
+                </tr>
+              ) : (
+                recent.map((tx) => {
+                  const info = txSummary(tx);
+                  const statusTone =
+                    tx.status === 'approved'
+                      ? 'text-sage'
+                      : tx.status === 'pending'
+                      ? 'text-gold'
+                      : 'text-terracotta';
+                  return (
+                    <tr
+                      key={tx.id}
+                      className="border-b border-line/60 last:border-b-0 hover:bg-panel-elevated/60 transition-colors"
+                    >
+                      <td className="py-3 px-4 text-xs text-stone font-mono tabular-nums whitespace-nowrap">
+                        {tx.date}
+                      </td>
+                      <td className="py-3 px-4 text-ivory whitespace-nowrap">{tx.byName}</td>
+                      <td className="py-3 px-4 text-stone truncate max-w-[280px]">{info.title}</td>
+                      <td className="py-3 px-4 text-right font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
+                        {info.value}
+                      </td>
+                      <td className={`py-3 px-4 text-right text-xs capitalize whitespace-nowrap ${statusTone}`}>
+                        {tx.status}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

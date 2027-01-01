@@ -1,0 +1,6 @@
+{
+  "name": "The Molecular Standard",
+  "description": "A cloud-synced household currency dashboard for tracking token balances, approving habit claims, redeeming NZD cash-outs and custom rewards, and managing Admin and Member roles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

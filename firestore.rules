@@ -1,0 +1,477 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Primitives & RBAC Helpers
+    // ------------------------------------------------------------------
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidOptId(val) {
+      return val is string && val.size() <= 128 && val.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function memberPath(householdId, uid) {
+      return /databases/$(database)/documents/households/$(householdId)/members/$(uid);
+    }
+
+    function householdPath(householdId) {
+      return /databases/$(database)/documents/households/$(householdId);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/inviteCodes/$(code);
+    }
+
+    function taskPath(householdId, taskId) {
+      return /databases/$(database)/documents/households/$(householdId)/tasks/$(taskId);
+    }
+
+    function rewardPath(householdId, rewardId) {
+      return /databases/$(database)/documents/households/$(householdId)/rewards/$(rewardId);
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn() && exists(memberPath(householdId, request.auth.uid));
+    }
+
+    function isHouseholdAdmin(householdId) {
+      return isSignedIn()
+        && exists(memberPath(householdId, request.auth.uid))
+        && get(memberPath(householdId, request.auth.uid)).data.role == 'admin';
+    }
+
+    function isHouseholdOwnerAfter(householdId) {
+      return isSignedIn()
+        && existsAfter(householdPath(householdId))
+        && getAfter(householdPath(householdId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidMemberTxPayload(householdId, d) {
+      return (
+        d.type == 'earn'
+        && isValidId(d.taskId)
+        && exists(taskPath(householdId, d.taskId))
+        && get(taskPath(householdId, d.taskId)).data.active == true
+        && d.amt == get(taskPath(householdId, d.taskId)).data.amt
+      ) || (
+        d.type == 'reward'
+        && isValidId(d.rewardId)
+        && exists(rewardPath(householdId, d.rewardId))
+        && get(rewardPath(householdId, d.rewardId)).data.active == true
+        && d.amt == get(rewardPath(householdId, d.rewardId)).data.costPlk
+      ) || (
+        d.type == 'cashout'
+        && d.amt > 0
+      ) || (
+        d.type == 'transfer'
+        && d.amt > 0
+        && isValidId(d.targetUid)
+        && d.targetUid != request.auth.uid
+        && exists(memberPath(householdId, d.targetUid))
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints (synced with firebase-blueprint.json)
+    // ------------------------------------------------------------------
+    function isValidUserProfile(d, uid) {
+      return d.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'activeHouseholdId', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'activeHouseholdId', 'createdAt', 'updatedAt'])
+        && d.uid == uid
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 60
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 120
+        && d.photoURL is string && d.photoURL.size() <= 500
+        && isValidOptId(d.activeHouseholdId)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidInviteCode(d, code) {
+      return d.keys().hasAll(['code', 'householdId', 'householdName', 'createdBy', 'active', 'createdAt'])
+        && d.keys().hasOnly(['code', 'householdId', 'householdName', 'createdBy', 'active', 'createdAt'])
+        && d.code == code
+        && isValidCode(d.code)
+        && isValidId(d.householdId)
+        && d.householdName is string && d.householdName.size() >= 1 && d.householdName.size() <= 80
+        && isValidId(d.createdBy)
+        && d.active is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidHousehold(d, householdId) {
+      return d.keys().hasAll(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'inviteCode', 'ownerId', 'target', 'feeCash', 'feeXfer', 'sweep', 'createdAt', 'updatedAt'])
+        && d.id == householdId
+        && isValidId(d.id)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && isValidCode(d.inviteCode)
+        && isValidId(d.ownerId)
+        && d.target is number && d.target >= 10000 && d.target <= 1000000000
+        && d.feeCash is number && d.feeCash >= 0 && d.feeCash <= 50
+        && d.feeXfer is number && d.feeXfer >= 0 && d.feeXfer <= 50
+        && d.sweep is number && d.sweep >= 0 && d.sweep <= 100
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMember(d, memberId) {
+      return d.keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'colorIndex', 'joinedViaCode', 'joinedAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'colorIndex', 'joinedViaCode', 'joinedAt', 'updatedAt'])
+        && d.uid == memberId
+        && isValidId(d.uid)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 60
+        && d.photoURL is string && d.photoURL.size() <= 500
+        && d.role in ['admin', 'member']
+        && d.colorIndex is number && d.colorIndex >= 0 && d.colorIndex <= 7
+        && d.joinedViaCode is string && d.joinedViaCode.size() <= 12 && d.joinedViaCode.matches('^[A-Z0-9]*$')
+        && d.joinedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTask(d, taskId) {
+      return d.keys().hasAll(['id', 'name', 'amt', 'limit', 'proof', 'category', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'amt', 'limit', 'proof', 'category', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.id == taskId
+        && isValidId(d.id)
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && d.amt is number && d.amt >= 100 && d.amt <= 100000000
+        && d.limit in ['day', 'any']
+        && d.proof is string && d.proof.size() >= 1 && d.proof.size() <= 160
+        && d.category is string && d.category.size() >= 1 && d.category.size() <= 40
+        && d.active is bool
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidReward(d, rewardId) {
+      return d.keys().hasAll(['id', 'title', 'description', 'costPlk', 'category', 'cashBackedCents', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'description', 'costPlk', 'category', 'cashBackedCents', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.id == rewardId
+        && isValidId(d.id)
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 80
+        && d.description is string && d.description.size() <= 240
+        && d.costPlk is number && d.costPlk >= 100 && d.costPlk <= 100000000
+        && d.category is string && d.category.size() >= 1 && d.category.size() <= 40
+        && d.cashBackedCents is number && d.cashBackedCents >= 0 && d.cashBackedCents <= 10000000
+        && d.active is bool
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(d, txId) {
+      return d.keys().hasAll([
+          'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
+          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle',
+          'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
+          'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
+          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle',
+          'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
+          'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt', 'decidedAt'
+        ])
+        && d.id == txId
+        && isValidId(d.id)
+        && d.type in ['deposit', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule']
+        && isValidId(d.by)
+        && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 60
+        && d.status in ['pending', 'approved', 'rejected', 'cancelled']
+        && isValidDateStr(d.date)
+        && d.note is string && d.note.size() <= 300
+        && d.proofUrl is string && d.proofUrl.size() <= 300
+        && d.photoData is string && d.photoData.size() <= 80000
+        && d.amt is number && d.amt >= 0 && d.amt <= 1000000000
+        && d.feePlk is number && d.feePlk >= 0 && d.feePlk <= 1000000000
+        && isValidOptId(d.targetUid)
+        && d.targetName is string && d.targetName.size() <= 60
+        && isValidOptId(d.taskId)
+        && d.taskName is string && d.taskName.size() <= 80
+        && isValidOptId(d.rewardId)
+        && d.rewardTitle is string && d.rewardTitle.size() <= 80
+        && d.incTotal is number && d.incTotal >= 0 && d.incTotal <= 1000000000
+        && d.capex is number && d.capex >= 0 && d.capex <= 1000000000
+        && d.opex is number && d.opex >= 0 && d.opex <= 1000000000
+        && d.leftCents is number && d.leftCents >= 0 && d.leftCents <= 1000000000
+        && d.netCents is number && d.netCents >= 0 && d.netCents <= 1000000000
+        && d.feeCents is number && d.feeCents >= 0 && d.feeCents <= 1000000000
+        && d.sweptCents is number && d.sweptCents >= 0 && d.sweptCents <= 1000000000
+        && d.vaultCents is number && d.vaultCents >= 0 && d.vaultCents <= 1000000000
+        && isValidOptId(d.decidedBy)
+        && d.decidedByName is string && d.decidedByName.size() <= 60
+        && d.decisionNote is string && d.decisionNote.size() <= 200
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp
+        && (!('decidedAt' in d) || d.decidedAt is timestamp || d.decidedAt == null);
+    }
+
+    // ------------------------------------------------------------------
+    // Users (PII strictly isolated to owner)
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeHouseholdId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Invite Codes (exact lookup only, no scraping)
+    // ------------------------------------------------------------------
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidCode(code);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidCode(code)
+        && isValidInviteCode(incoming(), code)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isHouseholdOwnerAfter(incoming().householdId) || isHouseholdAdmin(incoming().householdId));
+      allow update: if isVerified()
+        && isValidCode(code)
+        && isValidInviteCode(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().householdId == existing().householdId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'householdName'])
+        && isHouseholdAdmin(existing().householdId);
+      allow delete: if isVerified()
+        && isValidCode(code)
+        && isHouseholdAdmin(existing().householdId);
+    }
+
+    // ------------------------------------------------------------------
+    // Households
+    // ------------------------------------------------------------------
+    match /households/{householdId} {
+      allow get: if isValidId(householdId) && isHouseholdMember(householdId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(householdId)
+        && isValidHousehold(incoming(), householdId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(memberPath(householdId, request.auth.uid))
+        && getAfter(memberPath(householdId, request.auth.uid)).data.role == 'admin'
+        && existsAfter(invitePath(incoming().inviteCode))
+        && getAfter(invitePath(incoming().inviteCode)).data.householdId == householdId;
+      allow update: if isVerified()
+        && isValidId(householdId)
+        && isValidHousehold(incoming(), householdId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'target', 'feeCash', 'feeXfer', 'sweep', 'updatedAt'])
+        && isHouseholdAdmin(householdId);
+      allow delete: if false;
+
+      // Members subcollection (authoritative RBAC roster, zero PII)
+      match /members/{memberId} {
+        allow get: if isValidId(householdId) && isValidId(memberId) && isHouseholdMember(householdId);
+        allow list: if isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(memberId)
+          && memberId == request.auth.uid
+          && isValidMember(incoming(), memberId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().role == 'admin' && isHouseholdOwnerAfter(householdId)) ||
+            (
+              incoming().role == 'member'
+              && isValidCode(incoming().joinedViaCode)
+              && exists(invitePath(incoming().joinedViaCode))
+              && get(invitePath(incoming().joinedViaCode)).data.householdId == householdId
+              && get(invitePath(incoming().joinedViaCode)).data.active == true
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(memberId)
+          && isValidMember(incoming(), memberId)
+          && incoming().uid == existing().uid
+          && incoming().joinedViaCode == existing().joinedViaCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isHouseholdAdmin(householdId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'colorIndex', 'updatedAt'])
+              && (memberId != get(householdPath(householdId)).data.ownerId || incoming().role == 'admin')
+            ) ||
+            (
+              memberId == request.auth.uid
+              && isHouseholdMember(householdId)
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerified()
+          && isValidId(householdId)
+          && isValidId(memberId)
+          && memberId != get(householdPath(householdId)).data.ownerId
+          && (isHouseholdAdmin(householdId) || memberId == request.auth.uid);
+      }
+
+      // Tasks subcollection
+      match /tasks/{taskId} {
+        allow get: if isValidId(householdId) && isValidId(taskId) && isHouseholdMember(householdId);
+        allow list: if isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isValidTask(incoming(), taskId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isHouseholdAdmin(householdId) || isHouseholdOwnerAfter(householdId));
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isValidTask(incoming(), taskId)
+          && incoming().id == existing().id
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amt', 'limit', 'proof', 'category', 'active', 'updatedAt'])
+          && isHouseholdAdmin(householdId);
+        allow delete: if isVerified()
+          && isValidId(householdId)
+          && isValidId(taskId)
+          && isHouseholdAdmin(householdId);
+      }
+
+      // Custom Rewards subcollection
+      match /rewards/{rewardId} {
+        allow get: if isValidId(householdId) && isValidId(rewardId) && isHouseholdMember(householdId);
+        allow list: if isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(rewardId)
+          && isValidReward(incoming(), rewardId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isHouseholdAdmin(householdId) || isHouseholdOwnerAfter(householdId));
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(rewardId)
+          && isValidReward(incoming(), rewardId)
+          && incoming().id == existing().id
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'costPlk', 'category', 'cashBackedCents', 'active', 'updatedAt'])
+          && isHouseholdAdmin(householdId);
+        allow delete: if isVerified()
+          && isValidId(householdId)
+          && isValidId(rewardId)
+          && isHouseholdAdmin(householdId);
+      }
+
+      // Append-only Ledger Transactions subcollection
+      match /transactions/{txId} {
+        allow get: if isValidId(householdId) && isValidId(txId) && isHouseholdMember(householdId);
+        allow list: if isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isVerified()
+          && isValidId(householdId)
+          && isValidId(txId)
+          && isValidTransaction(incoming(), txId)
+          && incoming().by == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isHouseholdMember(householdId)
+              && incoming().status == 'pending'
+              && incoming().decidedBy == ''
+              && isValidMemberTxPayload(householdId, incoming())
+            ) ||
+            (
+              isHouseholdAdmin(householdId)
+              && incoming().type in ['deposit', 'close', 'vault', 'rule', 'earn']
+              && incoming().status in ['pending', 'approved']
+            )
+          );
+        allow update: if isVerified()
+          && isValidId(householdId)
+          && isValidId(txId)
+          && isValidTransaction(incoming(), txId)
+          && existing().status == 'pending'
+          && incoming().id == existing().id
+          && incoming().type == existing().type
+          && incoming().by == existing().by
+          && incoming().byName == existing().byName
+          && incoming().date == existing().date
+          && incoming().amt == existing().amt
+          && incoming().feePlk == existing().feePlk
+          && incoming().targetUid == existing().targetUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().by == request.auth.uid
+              && isHouseholdMember(householdId)
+              && incoming().status == 'cancelled'
+              && incoming().decidedBy == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedByName', 'updatedAt', 'decidedAt'])
+            ) ||
+            (
+              isHouseholdAdmin(householdId)
+              && incoming().status in ['approved', 'rejected']
+              && incoming().decidedBy == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedByName', 'decisionNote', 'netCents', 'feeCents', 'sweptCents', 'updatedAt', 'decidedAt'])
+            )
+          );
+        allow delete: if false;
+      }
+    }
+  }
+}

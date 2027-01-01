@@ -1,0 +1,370 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import { ImagePlus, Search, X } from 'lucide-react';
+import {
+  formatNzd,
+  formatQrk,
+  shrinkProofImage,
+  todayDateStr,
+} from '../lib/economy';
+import { friendlyFirestoreMessage } from '../lib/firebase';
+import { submitEarnClaim } from '../lib/householdService';
+import type {
+  DerivedEconomy,
+  Household,
+  HouseholdMember,
+  HouseholdTask,
+  LedgerTransaction,
+} from '../types';
+import { SCHEMA_LIMITS } from '../types';
+
+interface EarnViewProps {
+  household: Household;
+  currentMember: HouseholdMember;
+  economy: DerivedEconomy;
+  tasks: HouseholdTask[];
+  transactions: LedgerTransaction[];
+  notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
+}
+
+export function EarnView({
+  household,
+  currentMember,
+  economy,
+  tasks,
+  transactions,
+  notify,
+}: EarnViewProps) {
+  const activeTasks = useMemo(() => tasks.filter((t) => t.active), [tasks]);
+  const [search, setSearch] = useState('');
+  const [cadence, setCadence] = useState<'all' | 'day' | 'any'>('all');
+  const [selectedTask, setSelectedTask] = useState<HouseholdTask | null>(null);
+
+  const [date, setDate] = useState(todayDateStr());
+  const [note, setNote] = useState('');
+  const [proofUrl, setProofUrl] = useState('');
+  const [photoData, setPhotoData] = useState('');
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activeTasks.filter((t) => {
+      if (cadence !== 'all' && t.limit !== cadence) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q) ||
+        t.proof.toLowerCase().includes(q)
+      );
+    });
+  }, [activeTasks, search, cadence]);
+
+  function isClaimedToday(task: HouseholdTask, targetDate: string): boolean {
+    if (task.limit !== 'day') return false;
+    return transactions.some(
+      (tx) =>
+        tx.type === 'earn' &&
+        tx.by === currentMember.uid &&
+        tx.taskId === task.id &&
+        tx.date === targetDate &&
+        (tx.status === 'pending' || tx.status === 'approved')
+    );
+  }
+
+  async function handlePhotoChange(file: File | undefined) {
+    if (!file) {
+      setPhotoData('');
+      return;
+    }
+    setPhotoLoading(true);
+    try {
+      const compressed = await shrinkProofImage(file);
+      if (!compressed) {
+        notify('Could not compress that image below 80 KB. Please add a note or link instead.', 'error');
+      } else {
+        setPhotoData(compressed);
+      }
+    } finally {
+      setPhotoLoading(false);
+    }
+  }
+
+  function openClaim(task: HouseholdTask) {
+    setSelectedTask(task);
+    setDate(todayDateStr());
+    setNote('');
+    setProofUrl('');
+    setPhotoData('');
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedTask) return;
+    if (date > todayDateStr()) {
+      notify('You cannot claim a task in the future.', 'error');
+      return;
+    }
+    if (!note.trim() && !proofUrl.trim() && !photoData) {
+      notify('Add a proof note, link, or photo before submitting.', 'error');
+      return;
+    }
+    if (isClaimedToday(selectedTask, date)) {
+      notify('You have already claimed this daily task for that date.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await submitEarnClaim(
+        household.id,
+        currentMember,
+        selectedTask,
+        date,
+        note,
+        proofUrl,
+        photoData
+      );
+      notify(`Claim submitted for ${selectedTask.name}. Waiting for Admin approval.`, 'sage');
+      setSelectedTask(null);
+    } catch (err) {
+      notify(friendlyFirestoreMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium tracking-[0.18em] uppercase text-gold mb-1">
+            Earn Tokens
+          </p>
+          <h1 className="font-serif text-4xl text-gold-bright">Habits &amp; Milestones</h1>
+          <p className="text-sm text-stone mt-1">
+            Select a completed task, attach proof of work, and submit it for Admin sign-off.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-dim absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search tasks…"
+              className="bg-panel border border-line rounded-lg pl-9 pr-3 py-2 text-sm text-ivory placeholder:text-stone-dim w-48 sm:w-56"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-panel border border-line rounded-lg">
+            {([
+              ['all', 'All'],
+              ['day', 'Daily'],
+              ['any', 'Milestones'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setCadence(val)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  cadence === val ? 'bg-gold text-obsidian' : 'text-stone hover:text-ivory'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="border border-line bg-panel rounded-xl px-6 py-10 text-center text-sm text-stone">
+          No tasks match your filter. Admins can add new tasks inside Settings.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filtered.map((task) => {
+            const doneToday = isClaimedToday(task, todayDateStr());
+            const estNzd = Math.floor(task.amt * economy.rateCentsPerPlk);
+            return (
+              <div
+                key={task.id}
+                className="border border-line bg-panel rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-line-strong transition-colors"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 className="font-serif text-2xl text-gold-bright leading-snug">
+                      {task.name}
+                    </h2>
+                    <span className="font-mono text-sm text-gold tabular-nums whitespace-nowrap shrink-0">
+                      +{formatQrk(task.amt)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-stone-dim">
+                    {task.category} · {task.limit === 'day' ? 'Once a day' : 'Each time achieved'} · ≈ {formatNzd(estNzd)}
+                  </p>
+                  <p className="text-sm text-stone">
+                    Proof: {task.proof}
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-line flex items-center justify-between gap-3">
+                  {doneToday ? (
+                    <span className="text-xs text-sage">Already logged today</span>
+                  ) : (
+                    <span className="text-xs text-stone-dim">Ready to claim</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openClaim(task)}
+                    className="px-4 py-2 bg-panel-elevated border border-line-strong text-gold-bright text-xs font-medium rounded-lg hover:bg-gold hover:text-obsidian transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {doneToday ? 'Log another date' : 'Claim reward'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Claim Drawer / Modal */}
+      {selectedTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={() => setSelectedTask(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-lg border border-line-strong bg-panel rounded-xl p-6 sm:p-7 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4 mb-5">
+              <div>
+                <p className="text-xs text-gold uppercase tracking-wider mb-1">Submit Claim</p>
+                <h2 className="font-serif text-3xl text-gold-bright">{selectedTask.name}</h2>
+                <p className="text-xs text-stone font-mono tabular-nums mt-1">
+                  Reward: +{formatQrk(selectedTask.amt)} · Expected proof: {selectedTask.proof}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTask(null)}
+                className="p-1.5 text-stone hover:text-ivory cursor-pointer"
+                aria-label="Close claim form"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="claimDate" className="block text-xs text-stone mb-1.5">
+                  Date completed
+                </label>
+                <input
+                  id="claimDate"
+                  type="date"
+                  required
+                  max={todayDateStr()}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory font-mono tabular-nums"
+                />
+                {isClaimedToday(selectedTask, date) && (
+                  <p className="text-xs text-terracotta mt-1">
+                    Already claimed for {date}. Choose a different date.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="claimNote" className="block text-xs text-stone mb-1.5">
+                  Proof note
+                </label>
+                <textarea
+                  id="claimNote"
+                  rows={3}
+                  maxLength={SCHEMA_LIMITS.NOTE_MAX}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Describe your completion, reading takeaway, or workout detail…"
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim resize-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="claimUrl" className="block text-xs text-stone mb-1.5">
+                  Link (optional)
+                </label>
+                <input
+                  id="claimUrl"
+                  type="url"
+                  maxLength={SCHEMA_LIMITS.PROOF_URL_MAX}
+                  value={proofUrl}
+                  onChange={(e) => setProofUrl(e.target.value)}
+                  placeholder="https://…"
+                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory placeholder:text-stone-dim"
+                />
+              </div>
+
+              <div>
+                <span className="block text-xs text-stone mb-1.5">
+                  Photo proof (optional, compressed for cloud storage)
+                </span>
+                <label className="flex items-center gap-2.5 px-4 py-2.5 border border-dashed border-line-strong rounded-lg text-xs text-stone hover:text-gold-bright hover:border-gold cursor-pointer transition-colors">
+                  <ImagePlus className="w-4 h-4 shrink-0" />
+                  <span>
+                    {photoLoading
+                      ? 'Compressing photo…'
+                      : photoData
+                      ? 'Photo attached (click to replace)'
+                      : 'Choose image file'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => handlePhotoChange(e.target.files?.[0])}
+                  />
+                </label>
+                {photoData && (
+                  <div className="mt-2 flex items-start gap-3">
+                    <img
+                      src={photoData}
+                      alt="Compressed proof preview"
+                      className="max-h-24 rounded-lg border border-line object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPhotoData('')}
+                      className="text-xs text-terracotta hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTask(null)}
+                  className="px-4 py-2 text-sm text-stone hover:text-ivory cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || photoLoading || isClaimedToday(selectedTask, date)}
+                  className="px-5 py-2.5 bg-gold text-obsidian text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Submitting…' : 'Submit claim'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
