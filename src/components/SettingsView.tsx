@@ -17,6 +17,12 @@ import {
   updateMemberRole,
 } from '../lib/householdService';
 import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
+import {
+  PERMISSION_MATRIX,
+  ROLE_LABELS,
+  canManageMember,
+  hasPermission,
+} from '../lib/rbac';
 import type {
   AvatarStyle,
   Household,
@@ -66,12 +72,28 @@ export function SettingsView({
   onLeftHousehold,
   notify,
 }: SettingsViewProps) {
-  const isAdmin = currentMember.role === 'admin';
+  const canRenameIcon = hasPermission(currentMember, 'household:rename_icon');
+  const canManageInvites = hasPermission(currentMember, 'household:manage_invites');
+  const canManageMembers = hasPermission(currentMember, 'household:manage_members');
+  const canManageRules = hasPermission(currentMember, 'household:manage_rules');
+  const canManageTasks = hasPermission(currentMember, 'tasks:manage');
+  const canManageRewards = hasPermission(currentMember, 'rewards:manage');
+  const isAdmin = canManageRules || canManageTasks || canManageRewards || canManageMembers;
   const [tab, setTab] = useState<SettingsTab>(initialTab || 'household');
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (
+      (tab === 'rules' && !canManageRules) ||
+      (tab === 'tasks' && !canManageTasks) ||
+      (tab === 'rewards' && !canManageRewards)
+    ) {
+      setTab('household');
+    }
+  }, [tab, canManageRules, canManageTasks, canManageRewards]);
 
   // Profile customization state
   const [myName, setMyName] = useState(currentMember.displayName);
@@ -208,7 +230,7 @@ export function SettingsView({
   async function handleRotateInvite() {
     setRotating(true);
     try {
-      const code = await rotateInviteCode(household, currentMember.uid);
+      const code = await rotateInviteCode(household, currentMember);
       notify(`New invite code created: ${code}`, 'sage');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
@@ -220,7 +242,7 @@ export function SettingsView({
   async function handleToggleRole(m: HouseholdMember) {
     const next = m.role === 'admin' ? 'member' : 'admin';
     try {
-      await updateMemberRole(household.id, m.uid, next);
+      await updateMemberRole(household, currentMember, m.uid, next);
       notify(`${m.displayName} is now ${next}.`, 'sage');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
@@ -229,7 +251,7 @@ export function SettingsView({
 
   async function handleRemoveMember(m: HouseholdMember) {
     try {
-      await removeHouseholdMember(household.id, m.uid);
+      await removeHouseholdMember(household, currentMember, m.uid);
       notify(`${m.displayName} removed from household.`, 'gold');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
@@ -278,7 +300,7 @@ export function SettingsView({
     e.preventDefault();
     setSavingTask(true);
     try {
-      await saveTask(household.id, currentMember.uid, {
+      await saveTask(household.id, currentMember, {
         id: editTaskId,
         name: tName,
         qrk: Number(tQrk),
@@ -309,7 +331,7 @@ export function SettingsView({
     e.preventDefault();
     setSavingReward(true);
     try {
-      await saveReward(household.id, currentMember.uid, {
+      await saveReward(household.id, currentMember, {
         id: editRewardId,
         title: rTitle,
         description: rDesc,
@@ -343,13 +365,6 @@ export function SettingsView({
             ['profile', 'Profile'],
             ['appearance', 'Theme'],
             ['members', 'Members'],
-            ...(isAdmin
-              ? ([
-                  ['rules', 'Rules'],
-                  ['tasks', 'Tasks'],
-                  ['rewards', 'Catalog'],
-                ] as const)
-              : []),
           ] as Array<[SettingsTab, string]>).map(([val, label]) => (
             <button
               key={val}
@@ -362,6 +377,29 @@ export function SettingsView({
               {label}
             </button>
           ))}
+          {isAdmin && (
+            <>
+              <span className="hidden sm:inline-block w-px h-5 bg-line mx-1" aria-hidden="true" />
+              {([
+                canManageRules ? (['rules', 'Rules'] as const) : null,
+                canManageTasks ? (['tasks', 'Tasks'] as const) : null,
+                canManageRewards ? (['rewards', 'Catalog'] as const) : null,
+              ].filter(Boolean) as Array<[SettingsTab, string]>).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setTab(val)}
+                  className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    tab === val
+                      ? 'bg-gold text-obsidian'
+                      : 'text-gold/85 hover:text-gold-bright'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </>
+          )}
         </div>
       </div>
 
@@ -384,14 +422,14 @@ export function SettingsView({
                   {hhName || household.name}
                 </h2>
                 <p className="text-xs text-stone-dim mt-0.5">
-                  {isAdmin
+                  {canRenameIcon
                     ? 'Rename your household or change the icon shown to all members.'
                     : 'Only household Admins can rename the household or change its icon.'}
                 </p>
               </div>
             </div>
 
-            {isAdmin ? (
+            {canRenameIcon ? (
               <form onSubmit={handleSaveHouseholdIdentity} className="space-y-5">
                 <div>
                   <label htmlFor="hhRename" className="block text-xs text-stone mb-1.5">
@@ -499,34 +537,52 @@ export function SettingsView({
           </div>
 
           <div className="lg:col-span-5 border border-line bg-panel rounded-xl p-6 space-y-4">
-            <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
-            <p className="text-sm text-stone">
-              Share this code so family or housemates can join{' '}
-              <span className="text-ivory">{household.name}</span>.
-            </p>
-            <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-              <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                {household.inviteCode}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyInvite}
-                className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy</span>
-              </button>
-            </div>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={handleRotateInvite}
-                disabled={rotating}
-                className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
-              </button>
+            <h2 className="font-serif text-2xl text-gold-bright">
+              {canManageInvites ? 'Invite code' : 'Access & invitations'}
+            </h2>
+            {canManageInvites ? (
+              <>
+                <p className="text-sm text-stone">
+                  Share this code so family or housemates can join{' '}
+                  <span className="text-ivory">{household.name}</span> as Members.
+                </p>
+                <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
+                  <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
+                    {household.inviteCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyInvite}
+                    className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRotateInvite}
+                  disabled={rotating}
+                  className="inline-flex items-center gap-2 text-xs text-stone hover:text-gold-bright cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
+                </button>
+              </>
+            ) : (
+              <div className="space-y-3 text-sm text-stone">
+                <p>
+                  Your role is <span className="text-ivory font-medium">{ROLE_LABELS[currentMember.role]}</span>.
+                  Invitations and invite-code rotation are restricted to household Admins.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('members')}
+                  className="text-xs text-gold hover:text-gold-bright underline underline-offset-4 cursor-pointer"
+                >
+                  View role permissions
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -760,28 +816,28 @@ export function SettingsView({
         </section>
       )}
 
-      {/* MEMBERS & INVITE */}
+      {/* MEMBERS & RBAC */}
       {tab === 'members' && (
-        <div className="space-y-6">
-          <div className="border border-line bg-panel rounded-xl p-6 space-y-4 max-w-xl">
-            <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
-            <p className="text-sm text-stone">
-              Share this code so family or housemates can sign in with Google and join as Members.
-            </p>
-            <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
-              <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
-                {household.inviteCode}
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyInvite}
-                className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy</span>
-              </button>
-            </div>
-            {isAdmin && (
+        <div className="space-y-8">
+          {canManageInvites && (
+            <div className="border border-line bg-panel rounded-xl p-6 space-y-4 max-w-xl">
+              <h2 className="font-serif text-2xl text-gold-bright">Invite code</h2>
+              <p className="text-sm text-stone">
+                Share this code so family or housemates can sign in with Google and join as Members.
+              </p>
+              <div className="flex items-center justify-between gap-3 bg-obsidian border border-line-strong rounded-lg px-4 py-3">
+                <span className="font-mono text-xl tracking-[0.22em] text-gold-bright">
+                  {household.inviteCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyInvite}
+                  className="inline-flex items-center gap-1.5 text-xs text-gold hover:text-gold-bright cursor-pointer whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleRotateInvite}
@@ -791,8 +847,8 @@ export function SettingsView({
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>{rotating ? 'Rotating…' : 'Rotate invite code'}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <section className="border border-line bg-panel rounded-xl overflow-x-auto">
             <table className="w-full min-w-[540px] text-left border-collapse text-sm">
@@ -806,6 +862,7 @@ export function SettingsView({
               <tbody>
                 {members.map((m) => {
                   const isOwner = m.uid === household.ownerId;
+                  const canManage = canManageMember(currentMember, m, household.ownerId);
                   return (
                     <tr
                       key={m.uid}
@@ -832,11 +889,11 @@ export function SettingsView({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-xs capitalize text-stone">
-                        {m.role}
+                      <td className={`py-3 px-4 text-xs ${m.role === 'admin' ? 'text-gold font-medium' : 'text-stone'}`}>
+                        {ROLE_LABELS[m.role]}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        {isAdmin && !isOwner ? (
+                        {canManage ? (
                           <div className="inline-flex items-center gap-3">
                             <button
                               type="button"
@@ -856,7 +913,9 @@ export function SettingsView({
                             </button>
                           </div>
                         ) : (
-                          <span className="text-xs text-stone-dim">—</span>
+                          <span className="text-xs text-stone-dim">
+                            {isOwner ? 'Protected owner' : '—'}
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -865,11 +924,64 @@ export function SettingsView({
               </tbody>
             </table>
           </section>
+
+          <section className="space-y-3">
+            <div>
+              <h2 className="font-serif text-2xl text-gold-bright">Role permissions</h2>
+              <p className="text-sm text-stone mt-0.5">
+                Access controls enforced across both the interface and database security rules.
+              </p>
+            </div>
+            <div className="border border-line bg-panel rounded-xl overflow-x-auto">
+              <table className="w-full min-w-[540px] text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-line text-xs text-stone">
+                    <th className="py-3 px-4 font-medium">Permission</th>
+                    <th className="py-3 px-4 font-medium">Area</th>
+                    <th className="py-3 px-4 font-medium text-center">Admin</th>
+                    <th className="py-3 px-4 font-medium text-center">Member</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {PERMISSION_MATRIX.map((entry) => (
+                    <tr
+                      key={entry.permission}
+                      className="border-b border-line/60 last:border-b-0"
+                    >
+                      <td className="py-2.5 px-4">
+                        <p className="text-ivory text-xs sm:text-sm">{entry.label}</p>
+                        {entry.note && (
+                          <p className="text-[11px] text-stone-dim mt-0.5">{entry.note}</p>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-stone-dim whitespace-nowrap">
+                        {entry.category}
+                      </td>
+                      <td className="py-2.5 px-4 text-center">
+                        {entry.admin ? (
+                          <Check className="w-4 h-4 text-sage mx-auto" aria-label="Allowed for Admin" />
+                        ) : (
+                          <span className="text-xs text-stone-dim" aria-label="Not allowed">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-center">
+                        {entry.member ? (
+                          <Check className="w-4 h-4 text-sage mx-auto" aria-label="Allowed for Member" />
+                        ) : (
+                          <span className="text-xs text-stone-dim" aria-label="Not allowed">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 
       {/* RULES */}
-      {tab === 'rules' && isAdmin && (
+      {tab === 'rules' && canManageRules && (
         <form
           onSubmit={handleSaveRules}
           className="max-w-2xl border border-line bg-panel rounded-xl p-6 space-y-5"
@@ -950,7 +1062,7 @@ export function SettingsView({
       )}
 
       {/* TASKS */}
-      {tab === 'tasks' && isAdmin && (
+      {tab === 'tasks' && canManageTasks && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleSaveTask}
@@ -1084,7 +1196,7 @@ export function SettingsView({
                           type="button"
                           onClick={async () => {
                             try {
-                              await deleteTask(household.id, t.id);
+                              await deleteTask(household.id, t.id, currentMember);
                               notify('Task removed.', 'gold');
                             } catch (err) {
                               notify(friendlyFirestoreMessage(err), 'error');
@@ -1106,7 +1218,7 @@ export function SettingsView({
       )}
 
       {/* REWARDS */}
-      {tab === 'rewards' && isAdmin && (
+      {tab === 'rewards' && canManageRewards && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleSaveReward}
@@ -1239,7 +1351,7 @@ export function SettingsView({
                           type="button"
                           onClick={async () => {
                             try {
-                              await deleteReward(household.id, r.id);
+                              await deleteReward(household.id, r.id, currentMember);
                               notify('Reward removed.', 'gold');
                             } catch (err) {
                               notify(friendlyFirestoreMessage(err), 'error');

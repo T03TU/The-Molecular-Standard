@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { AppView, Household, HouseholdMember } from '../types';
 import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
+import { ROLE_LABELS, hasPermission } from '../lib/rbac';
 import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 
@@ -62,25 +63,27 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const isAdmin = currentMember.role === 'admin';
+  const isAdmin = hasPermission(currentMember, 'treasury:manage');
 
-  const navItems: Array<{
+  const workspaceNav: Array<{
     id: AppView;
     label: string;
     icon: typeof LayoutDashboard;
-    adminOnly?: boolean;
   }> = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
     { id: 'goals', label: 'Goals', icon: Target },
     { id: 'earn', label: 'Earn', icon: ListChecks },
     { id: 'redeem', label: 'Redeem', icon: Gift },
     { id: 'ledger', label: 'Ledger', icon: ScrollText },
-    { id: 'treasury', label: 'Treasury', icon: Landmark, adminOnly: true },
     { id: 'settings', label: 'Settings', icon: Settings },
     { id: 'guide', label: 'How It Works', icon: BookOpen },
   ];
 
-  const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
+  const adminNav: Array<{
+    id: AppView;
+    label: string;
+    icon: typeof LayoutDashboard;
+  }> = [{ id: 'treasury', label: 'Treasury', icon: Landmark }];
 
   function cycleTheme() {
     const idx = THEME_OPTIONS.findIndex((t) => t.id === theme);
@@ -127,38 +130,72 @@ export function AppShell({
         </button>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Primary navigation">
-        {visibleNav.map((item) => {
-          const Icon = item.icon;
-          const active = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => go(item.id)}
-              className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap ${
-                active
-                  ? 'bg-gold/12 text-gold-bright font-medium'
-                  : 'text-stone hover:text-ivory hover:bg-panel-hover'
-              }`}
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </span>
-              {item.id === 'dashboard' && pendingCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-gold">
-                  {pendingCount}
+      <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto" aria-label="Primary navigation">
+        <div className="space-y-1">
+          <p className="px-3 pb-1 text-[10px] font-medium tracking-[0.16em] uppercase text-stone-dim">
+            Workspace
+          </p>
+          {workspaceNav.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => go(item.id)}
+                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-gold/12 text-gold-bright font-medium'
+                    : 'text-stone hover:text-ivory hover:bg-panel-hover'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
                 </span>
-              )}
-              {item.id === 'goals' && pendingGoalsCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-gold">
-                  {pendingGoalsCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                {item.id === 'dashboard' && isAdmin && pendingCount > 0 && (
+                  <span className="font-mono text-xs tabular-nums text-gold" title="Awaiting Admin review">
+                    {pendingCount}
+                  </span>
+                )}
+                {item.id === 'goals' && pendingGoalsCount > 0 && (
+                  <span className="font-mono text-xs tabular-nums text-gold" title="Awaiting your approval">
+                    {pendingGoalsCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {isAdmin && (
+          <div className="space-y-1 pt-3 border-t border-line/70">
+            <p className="px-3 pb-1 text-[10px] font-medium tracking-[0.16em] uppercase text-gold/80">
+              Admin Controls
+            </p>
+            {adminNav.map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => go(item.id)}
+                  className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-gold/12 text-gold-bright font-medium'
+                      : 'text-stone hover:text-ivory hover:bg-panel-hover'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
 
       <div className="px-4 py-4 border-t border-line space-y-3">
@@ -178,8 +215,9 @@ export function AppShell({
           <MemberAvatar member={currentMember} size={34} />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-ivory truncate">{currentMember.displayName}</p>
-            <p className="text-xs text-stone-dim truncate capitalize">
-              {currentMember.bio ? currentMember.bio : currentMember.role}
+            <p className={`text-xs truncate ${isAdmin ? 'text-gold' : 'text-stone-dim'}`}>
+              {ROLE_LABELS[currentMember.role]}
+              {currentMember.bio ? ` · ${currentMember.bio}` : ''}
             </p>
           </div>
         </button>

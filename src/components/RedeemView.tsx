@@ -371,8 +371,8 @@ export function RedeemView({
 
             {otherMembers.length === 0 ? (
               <p className="text-sm text-stone-dim py-4">
-                No other household members have joined yet. Share your invite code from Settings to
-                enable transfers.
+                No other household members have joined yet. Ask a household Admin to share the
+                invite code from Settings to enable transfers.
               </p>
             ) : (
               <>

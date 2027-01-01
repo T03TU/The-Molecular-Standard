@@ -9,6 +9,7 @@ import {
 } from '../lib/economy';
 import { friendlyFirestoreMessage } from '../lib/firebase';
 import { decideTransaction, seedSampleLedgerEntries } from '../lib/householdService';
+import { canCancelTransaction, hasPermission } from '../lib/rbac';
 import type {
   AppView,
   DerivedEconomy,
@@ -44,12 +45,17 @@ export function DashboardView({
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [seeding, setSeeding] = useState(false);
 
-  const isAdmin = currentMember.role === 'admin';
+  const isAdmin = hasPermission(currentMember, 'transactions:approve');
+  const canSeedSample = hasPermission(currentMember, 'sample:seed');
   const myBalPlk = economy.balances[currentMember.uid] ?? 0;
   const myPendingPlk = economy.pendingOutflows[currentMember.uid] ?? 0;
   const myNzdCents = Math.floor(myBalPlk * economy.rateCentsPerPlk);
 
   const pending = transactions.filter((t) => t.status === 'pending');
+  const visiblePending = isAdmin
+    ? pending
+    : pending.filter((t) => t.by === currentMember.uid);
+  const otherPendingCount = isAdmin ? 0 : pending.length - visiblePending.length;
   const recent = transactions.slice(0, 6);
   const activeGoals = goals.filter((g) => g.status === 'active').slice(0, 3);
   const goalsNeedingMe = goals.filter(
@@ -175,7 +181,7 @@ export function DashboardView({
             Cycle target {formatQrk(household.target)} · Cash-out fee {household.feeCash}% · Transfer fee {household.feeXfer}%
           </p>
         </div>
-        {isAdmin && transactions.length === 0 && (
+        {canSeedSample && transactions.length === 0 && (
           <button
             type="button"
             onClick={handleSeedSample}
@@ -284,18 +290,31 @@ export function DashboardView({
         )}
       </section>
 
-      {/* Approval Queue */}
+      {/* Approval Queue (Admin review queue / Member own requests) */}
       <section>
-        <div className="flex items-baseline justify-between gap-4 mb-4">
-          <h2 className="font-serif text-2xl text-gold-bright">Waiting for approval</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-4 mb-4">
+          <div>
+            <h2 className="font-serif text-2xl text-gold-bright">
+              {isAdmin ? 'Admin approval queue' : 'Your pending requests'}
+            </h2>
+            {!isAdmin && otherPendingCount > 0 && (
+              <p className="text-xs text-stone-dim mt-0.5">
+                {otherPendingCount} other household {otherPendingCount === 1 ? 'request is' : 'requests are'} awaiting Admin review.
+              </p>
+            )}
+          </div>
           <span className="text-xs text-stone font-mono tabular-nums">
-            {pending.length} pending
+            {visiblePending.length} pending
           </span>
         </div>
 
-        {pending.length === 0 ? (
+        {visiblePending.length === 0 ? (
           <div className="border border-line bg-panel rounded-xl px-6 py-8 text-sm text-stone flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <span>No claims or redemptions are waiting for review.</span>
+            <span>
+              {isAdmin
+                ? 'No claims or redemptions are waiting for Admin review.'
+                : 'You have no pending claims or redemption requests.'}
+            </span>
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -317,9 +336,9 @@ export function DashboardView({
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {pending.map((tx) => {
+            {visiblePending.map((tx) => {
               const info = txSummary(tx);
-              const isMine = tx.by === currentMember.uid;
+              const canCancel = canCancelTransaction(currentMember, tx);
               const isBusy = busyId === tx.id;
               return (
                 <div
@@ -334,7 +353,10 @@ export function DashboardView({
                       </span>
                     </div>
                     <p className="text-xs text-stone-dim">
-                      {tx.byName} · {formatShortDate(tx.date)} · Pending review
+                      {tx.byName}
+                      {tx.by === currentMember.uid && isAdmin ? ' (your request)' : ''}
+                      {' · '}
+                      {formatShortDate(tx.date)} · Pending review
                     </p>
                     <p className="text-sm text-stone leading-relaxed break-words">
                       {info.detail}
@@ -399,7 +421,7 @@ export function DashboardView({
                         <span className="text-xs text-stone-dim">Waiting for Admin approval</span>
                       )}
 
-                      {isMine && (
+                      {canCancel && (
                         <button
                           type="button"
                           disabled={isBusy}

@@ -19,6 +19,7 @@ import {
   proposeGoal,
   reviseAndReproposeGoal,
 } from '../lib/householdService';
+import { canDeleteGoal, canLogGoalProgress, canVoteOnGoal } from '../lib/rbac';
 import type {
   GoalScope,
   GoalStatus,
@@ -75,14 +76,8 @@ export function GoalsView({
   }, [members]);
 
   const needsMyApproval = useMemo(
-    () =>
-      goals.filter(
-        (g) =>
-          g.status === 'proposed' &&
-          g.requiredApprovers.includes(currentMember.uid) &&
-          !g.approvals.includes(currentMember.uid)
-      ),
-    [goals, currentMember.uid]
+    () => goals.filter((g) => canVoteOnGoal(currentMember, g)),
+    [goals, currentMember]
   );
 
   const filtered = useMemo(() => {
@@ -225,7 +220,7 @@ export function GoalsView({
   async function handleDelete(goal: HouseholdGoal) {
     setBusyId(goal.id);
     try {
-      await deleteGoal(household.id, goal.id);
+      await deleteGoal(household.id, goal, currentMember);
       notify('Goal removed.', 'gold');
     } catch (err) {
       notify(friendlyFirestoreMessage(err), 'error');
@@ -240,15 +235,10 @@ export function GoalsView({
         ? Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100))
         : 0;
     const owner = memberMap[goal.ownerUid];
-    const canDelete =
-      goal.ownerUid === currentMember.uid || currentMember.role === 'admin';
-    const canVote =
-      goal.status === 'proposed' &&
-      goal.requiredApprovers.includes(currentMember.uid) &&
-      !goal.approvals.includes(currentMember.uid);
-    const canLog =
-      (goal.status === 'active' || goal.status === 'completed') &&
-      (goal.scope === 'shared' || goal.ownerUid === currentMember.uid);
+    const canDelete = canDeleteGoal(currentMember, goal);
+    const isAdminModerationDelete = goal.ownerUid !== currentMember.uid && canDelete;
+    const canVote = canVoteOnGoal(currentMember, goal);
+    const canLog = canLogGoalProgress(currentMember, goal);
     const waitingNames = goal.requiredApprovers
       .filter((uid) => !goal.approvals.includes(uid))
       .map((uid) => memberMap[uid]?.displayName || 'Member');
@@ -314,6 +304,7 @@ export function GoalsView({
               disabled={busyId === goal.id}
               onClick={() => handleDelete(goal)}
               className="p-1.5 text-stone-dim hover:text-terracotta transition-colors cursor-pointer shrink-0"
+              title={isAdminModerationDelete ? 'Admin moderation: delete goal' : 'Delete goal'}
               aria-label={`Delete ${goal.title}`}
             >
               <Trash2 className="w-4 h-4" />

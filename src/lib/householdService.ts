@@ -24,6 +24,7 @@ import {
   todayDateStr,
 } from './economy';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import { assertPermission, canCancelTransaction, canDeleteGoal } from './rbac';
 import type {
   AvatarStyle,
   DerivedEconomy,
@@ -355,6 +356,7 @@ export async function submitEarnClaim(
   proofUrl: string,
   photoData: string
 ): Promise<void> {
+  assertPermission(member, 'transactions:submit');
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(id, 'earn', member.uid, member.displayName, 'pending', date),
@@ -378,6 +380,7 @@ export async function submitCashoutRequest(
   amtPlk: number,
   note: string
 ): Promise<void> {
+  assertPermission(member, 'transactions:submit');
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(id, 'cashout', member.uid, member.displayName, 'pending', todayDateStr()),
@@ -397,6 +400,7 @@ export async function submitRewardRedemption(
   reward: HouseholdReward,
   note: string
 ): Promise<void> {
+  assertPermission(member, 'transactions:submit');
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(id, 'reward', member.uid, member.displayName, 'pending', todayDateStr()),
@@ -421,6 +425,7 @@ export async function submitTransfer(
   feeXferPct: number,
   terms: string
 ): Promise<void> {
+  assertPermission(sender, 'transactions:submit');
   const id = makeId('tx');
   const cleanAmt = Math.round(amtPlk);
   const feePlk = Math.round((cleanAmt * feeXferPct) / 100);
@@ -448,6 +453,7 @@ export async function submitPaydayDeposit(
   note: string,
   approveImmediately = true
 ): Promise<void> {
+  assertPermission(admin, 'treasury:manage', 'Only household Admins can record pay day deposits.');
   const leftCents = Math.max(0, incTotalCents - capexCents - opexCents);
   const id = makeId('tx');
   const payload = {
@@ -479,6 +485,7 @@ export async function submitCycleClose(
   note: string,
   approveImmediately = true
 ): Promise<void> {
+  assertPermission(admin, 'treasury:manage', 'Only household Admins can close a pay cycle.');
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(
@@ -506,6 +513,7 @@ export async function submitVaultWithdrawal(
   purpose: string,
   approveImmediately = true
 ): Promise<void> {
+  assertPermission(admin, 'treasury:manage', 'Only household Admins can withdraw from the vault.');
   const id = makeId('tx');
   const payload = {
     ...emptyTxBase(
@@ -542,6 +550,9 @@ export async function decideTransaction(
   const cleanDecisionNote = sanitizeStr(decisionNote, SCHEMA_LIMITS.DECISION_NOTE_MAX);
 
   if (status === 'cancelled') {
+    if (!canCancelTransaction(actor, tx)) {
+      throw new Error('You can only cancel your own pending requests.');
+    }
     try {
       await updateDoc(ref, {
         status: 'cancelled',
@@ -555,6 +566,8 @@ export async function decideTransaction(
       handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/transactions/${tx.id}`);
     }
   }
+
+  assertPermission(actor, 'transactions:approve', 'Only household Admins can approve or decline requests.');
 
   let netCents = tx.netCents;
   let feeCents = tx.feeCents;
@@ -605,7 +618,7 @@ export async function decideTransaction(
 
 export async function saveTask(
   householdId: string,
-  adminUid: string,
+  admin: HouseholdMember,
   input: {
     id?: string;
     name: string;
@@ -616,6 +629,8 @@ export async function saveTask(
     active: boolean;
   }
 ): Promise<void> {
+  assertPermission(admin, 'tasks:manage', 'Only household Admins can create or edit tasks.');
+  const adminUid = admin.uid;
   const id = input.id || makeId('task');
   const amt = Math.max(
     SCHEMA_LIMITS.TASK_AMT_MIN_PLK,
@@ -652,7 +667,12 @@ export async function saveTask(
   }
 }
 
-export async function deleteTask(householdId: string, taskId: string): Promise<void> {
+export async function deleteTask(
+  householdId: string,
+  taskId: string,
+  admin: HouseholdMember
+): Promise<void> {
+  assertPermission(admin, 'tasks:manage', 'Only household Admins can delete tasks.');
   try {
     await deleteDoc(doc(db, 'households', householdId, 'tasks', taskId));
   } catch (err) {
@@ -662,7 +682,7 @@ export async function deleteTask(householdId: string, taskId: string): Promise<v
 
 export async function saveReward(
   householdId: string,
-  adminUid: string,
+  admin: HouseholdMember,
   input: {
     id?: string;
     title: string;
@@ -673,6 +693,8 @@ export async function saveReward(
     active: boolean;
   }
 ): Promise<void> {
+  assertPermission(admin, 'rewards:manage', 'Only household Admins can create or edit rewards.');
+  const adminUid = admin.uid;
   const id = input.id || makeId('rwd');
   const costPlk = Math.max(
     SCHEMA_LIMITS.REWARD_COST_MIN_PLK,
@@ -710,7 +732,12 @@ export async function saveReward(
   }
 }
 
-export async function deleteReward(householdId: string, rewardId: string): Promise<void> {
+export async function deleteReward(
+  householdId: string,
+  rewardId: string,
+  admin: HouseholdMember
+): Promise<void> {
+  assertPermission(admin, 'rewards:manage', 'Only household Admins can delete rewards.');
   try {
     await deleteDoc(doc(db, 'households', householdId, 'rewards', rewardId));
   } catch (err) {
@@ -729,6 +756,7 @@ export async function updateHouseholdSettings(
     sweep: number;
   }
 ): Promise<void> {
+  assertPermission(admin, 'household:manage_rules', 'Only household Admins can change economy rules.');
   const cleanName = sanitizeStr(patch.name, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX);
   const targetPlk = Math.max(
     SCHEMA_LIMITS.TARGET_MIN_PLK,
@@ -772,8 +800,10 @@ export async function updateHouseholdSettings(
 
 export async function rotateInviteCode(
   household: Household,
-  adminUid: string
+  admin: HouseholdMember
 ): Promise<string> {
+  assertPermission(admin, 'household:manage_invites', 'Only household Admins can rotate the invite code.');
+  const adminUid = admin.uid;
   const newCode = generateInviteCode(8);
   const batch = writeBatch(db);
   batch.update(doc(db, 'inviteCodes', household.inviteCode), {
@@ -800,17 +830,22 @@ export async function rotateInviteCode(
 }
 
 export async function updateMemberRole(
-  householdId: string,
+  household: Household,
+  actor: HouseholdMember,
   memberId: string,
   role: MemberRole
 ): Promise<void> {
+  assertPermission(actor, 'household:manage_members', 'Only household Admins can change member roles.');
+  if (memberId === household.ownerId && role !== 'admin') {
+    throw new Error('The household Owner must remain an Admin.');
+  }
   try {
-    await updateDoc(doc(db, 'households', householdId, 'members', memberId), {
+    await updateDoc(doc(db, 'households', household.id, 'members', memberId), {
       role,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/members/${memberId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `households/${household.id}/members/${memberId}`);
   }
 }
 
@@ -841,13 +876,18 @@ export async function updateMemberDisplayName(
 }
 
 export async function removeHouseholdMember(
-  householdId: string,
+  household: Household,
+  actor: HouseholdMember,
   memberId: string
 ): Promise<void> {
+  assertPermission(actor, 'household:manage_members', 'Only household Admins can remove members.');
+  if (memberId === household.ownerId) {
+    throw new Error('The household Owner cannot be removed.');
+  }
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'members', memberId));
+    await deleteDoc(doc(db, 'households', household.id, 'members', memberId));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/members/${memberId}`);
+    handleFirestoreError(err, OperationType.DELETE, `households/${household.id}/members/${memberId}`);
   }
 }
 
@@ -857,6 +897,7 @@ export async function seedSampleLedgerEntries(
   admin: HouseholdMember,
   tasks: HouseholdTask[]
 ): Promise<void> {
+  assertPermission(admin, 'sample:seed', 'Only household Admins can load a sample cycle.');
   const batch = writeBatch(db);
   const date = todayDateStr();
 
@@ -1132,22 +1173,31 @@ export async function reviseAndReproposeGoal(
   }
 }
 
-export async function deleteGoal(householdId: string, goalId: string): Promise<void> {
+export async function deleteGoal(
+  householdId: string,
+  goal: HouseholdGoal,
+  actor: HouseholdMember
+): Promise<void> {
+  if (!canDeleteGoal(actor, goal)) {
+    throw new Error('Only the goal creator or a household Admin can delete this goal.');
+  }
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'goals', goalId));
+    await deleteDoc(doc(db, 'households', householdId, 'goals', goal.id));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/goals/${goalId}`);
+    handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/goals/${goal.id}`);
   }
 }
 
 export async function updateHouseholdIcon(
   householdId: string,
+  admin: HouseholdMember,
   patch: {
     iconType: HouseholdIconType;
     iconPreset: string;
     iconData: string;
   }
 ): Promise<void> {
+  assertPermission(admin, 'household:rename_icon', 'Only household Admins can change the household icon.');
   try {
     await updateDoc(doc(db, 'households', householdId), {
       iconType: patch.iconType,
@@ -1170,6 +1220,11 @@ export async function updateHouseholdIdentity(
     iconData: string;
   }
 ): Promise<void> {
+  assertPermission(
+    admin,
+    'household:rename_icon',
+    'Only household Admins can rename the household or change its icon.'
+  );
   const cleanName = sanitizeStr(patch.name, SCHEMA_LIMITS.HOUSEHOLD_NAME_MAX);
   if (!cleanName) throw new Error('Household name is required.');
 

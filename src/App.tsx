@@ -28,6 +28,7 @@ import { TreasuryView } from './components/TreasuryView';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { deriveEconomy } from './lib/economy';
 import { applyTheme, getStoredTheme, type ThemeId } from './lib/theme';
+import { hasPermission } from './lib/rbac';
 import { hasCompletedTutorial, markTutorialCompleted } from './lib/tutorialSteps';
 import {
   OperationType,
@@ -309,12 +310,19 @@ function AppContent() {
     [members, user]
   );
 
-  // Guard admin-only route if role changes dynamically
+  // Guard admin-only routes if role changes dynamically
   useEffect(() => {
-    if (currentMember && currentMember.role !== 'admin' && activeView === 'treasury') {
+    if (!currentMember) return;
+    if (!hasPermission(currentMember, 'treasury:manage') && activeView === 'treasury') {
       setActiveView('dashboard');
     }
-  }, [currentMember, activeView]);
+    if (
+      !hasPermission(currentMember, 'household:manage_rules') &&
+      (settingsTab === 'rules' || settingsTab === 'tasks' || settingsTab === 'rewards')
+    ) {
+      setSettingsTab('household');
+    }
+  }, [currentMember, activeView, settingsTab]);
 
   // Auto-launch guided tutorial once for first-time users entering a household
   useEffect(() => {
@@ -544,6 +552,7 @@ function AppContent() {
         {activeView === 'ledger' && (
           <LedgerView
             household={household}
+            currentMember={currentMember}
             transactions={transactions}
             notify={notify}
           />

@@ -6,6 +6,7 @@ import {
   submitPaydayDeposit,
   submitVaultWithdrawal,
 } from '../lib/householdService';
+import { hasPermission } from '../lib/rbac';
 import type { DerivedEconomy, Household, HouseholdMember } from '../types';
 import { SCHEMA_LIMITS } from '../types';
 
@@ -40,7 +41,7 @@ export function TreasuryView({
   const opexCents = Math.round((Number(opex) || 0) * 100);
   const leftCents = incCents - capexCents - opexCents;
 
-  if (currentMember.role !== 'admin') {
+  if (!hasPermission(currentMember, 'treasury:manage')) {
     return (
       <div className="border border-line bg-panel rounded-xl p-8 text-center">
         <h1 className="font-serif text-3xl text-gold-bright mb-2">Admin Access Only</h1>

@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react';
 import { Download, ExternalLink, Search } from 'lucide-react';
 import { formatNzd, formatQrk } from '../lib/economy';
 import { exportLedgerJson } from '../lib/householdService';
-import type { Household, LedgerTransaction, TxStatus, TxType } from '../types';
+import { hasPermission } from '../lib/rbac';
+import type { Household, HouseholdMember, LedgerTransaction, TxStatus, TxType } from '../types';
 
 interface LedgerViewProps {
   household: Household;
+  currentMember: HouseholdMember;
   transactions: LedgerTransaction[];
   notify: (msg: string, tone?: 'gold' | 'error' | 'sage') => void;
 }
@@ -22,7 +24,8 @@ const TYPE_LABELS: Record<'all' | TxType, string> = {
   rule: 'Settings',
 };
 
-export function LedgerView({ household, transactions, notify }: LedgerViewProps) {
+export function LedgerView({ household, currentMember, transactions, notify }: LedgerViewProps) {
+  const canExport = hasPermission(currentMember, 'ledger:export');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TxType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TxStatus>('all');
@@ -45,6 +48,10 @@ export function LedgerView({ household, transactions, notify }: LedgerViewProps)
   }, [transactions, search, typeFilter, statusFilter]);
 
   function handleExport() {
+    if (!canExport) {
+      notify('Only household Admins can export the ledger backup.', 'error');
+      return;
+    }
     exportLedgerJson(household, transactions);
     notify('Ledger backup exported as JSON.', 'gold');
   }
@@ -103,14 +110,16 @@ export function LedgerView({ household, transactions, notify }: LedgerViewProps)
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExport}
-          className="inline-flex items-center gap-2 px-4 py-2 border border-line-strong text-gold-bright text-xs font-medium rounded-lg hover:bg-panel-elevated transition-colors cursor-pointer whitespace-nowrap shrink-0 w-fit"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export JSON</span>
-        </button>
+        {canExport && (
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-line-strong text-gold-bright text-xs font-medium rounded-lg hover:bg-panel-elevated transition-colors cursor-pointer whitespace-nowrap shrink-0 w-fit"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </button>
+        )}
       </div>
 
       {/* Filters */}

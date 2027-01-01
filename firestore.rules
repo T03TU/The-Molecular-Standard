@@ -80,21 +80,40 @@ service cloud.firestore {
         && exists(taskPath(householdId, d.taskId))
         && get(taskPath(householdId, d.taskId)).data.active == true
         && d.amt == get(taskPath(householdId, d.taskId)).data.amt
+        && d.netCents == 0
+        && d.feeCents == 0
+        && d.feePlk == 0
+        && d.sweptCents == 0
+        && d.vaultCents == 0
       ) || (
         d.type == 'reward'
         && isValidId(d.rewardId)
         && exists(rewardPath(householdId, d.rewardId))
         && get(rewardPath(householdId, d.rewardId)).data.active == true
         && d.amt == get(rewardPath(householdId, d.rewardId)).data.costPlk
+        && d.netCents == get(rewardPath(householdId, d.rewardId)).data.cashBackedCents
+        && d.feeCents == 0
+        && d.feePlk == 0
+        && d.sweptCents == 0
+        && d.vaultCents == 0
       ) || (
         d.type == 'cashout'
         && d.amt > 0
+        && d.netCents == 0
+        && d.feeCents == 0
+        && d.feePlk == 0
+        && d.sweptCents == 0
+        && d.vaultCents == 0
       ) || (
         d.type == 'transfer'
         && d.amt > 0
         && isValidId(d.targetUid)
         && d.targetUid != request.auth.uid
         && exists(memberPath(householdId, d.targetUid))
+        && d.netCents == 0
+        && d.feeCents == 0
+        && d.sweptCents == 0
+        && d.vaultCents == 0
       );
     }
 
@@ -561,8 +580,16 @@ service cloud.firestore {
             ) ||
             (
               isHouseholdAdmin(householdId)
-              && incoming().type in ['deposit', 'close', 'vault', 'rule', 'earn']
               && incoming().status in ['pending', 'approved']
+              && (
+                incoming().type in ['deposit', 'close', 'vault', 'rule'] ||
+                (
+                  incoming().type == 'earn'
+                  && isValidId(incoming().taskId)
+                  && exists(taskPath(householdId, incoming().taskId))
+                  && incoming().amt == get(taskPath(householdId, incoming().taskId)).data.amt
+                )
+              )
             )
           );
         allow update: if isVerified()
