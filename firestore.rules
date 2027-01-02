@@ -30,7 +30,7 @@ service cloud.firestore {
     }
 
     function isValidOptId(val) {
-      return val is string && val.size() <= 128 && val.matches('^[a-zA-Z0-9_\\-]*$');
+      return val == '' || isValidId(val);
     }
 
     function isValidDateStr(d) {
@@ -74,7 +74,7 @@ service cloud.firestore {
     }
 
     function isSafeUrlOrEmpty(val) {
-      return val is string && val.size() <= 300 && (val == '' || val.matches('^https?://.+'));
+      return val == '' || (val is string && val.size() <= 300 && val.matches('^https?://.+'));
     }
 
     function isHouseholdMember(householdId) {
@@ -93,81 +93,97 @@ service cloud.firestore {
         && getAfter(householdPath(householdId)).data.ownerId == request.auth.uid;
     }
 
+    function isValidRateEarn(d, task) {
+      let r = task.rateValue is int ? float(task.rateValue) : task.rateValue;
+      let q = d.quantity is int ? float(d.quantity) : d.quantity;
+      let exp = r * q;
+      let mq = task.get('maxQty', 0);
+      let mqf = mq == null ? 0.0 : (mq is int ? float(mq) : mq);
+      let nc = d.get('rateNzdCents', 0);
+      let ncf = nc is int ? float(nc) : nc;
+      let amtf = d.amt is int ? float(d.amt) : d.amt;
+      return q > 0.0 && q <= 1000000.0
+        && (mqf == 0.0 || q <= mqf)
+        && d.get('rateCurrency', '') == task.rateCurrency
+        && (d.get('rateValue', -1) is number)
+        && (d.get('rateValue', -1) is int ? float(d.get('rateValue', -1)) : d.get('rateValue', -1)) == r
+        && d.get('rateUnit', '') == task.rateUnit
+        && amtf >= 1.0 && amtf <= 1000000000.0
+        && (
+          task.rateCurrency == 'qrk'
+            ? (amtf >= exp - 1.0 && amtf <= exp + 1.0 && ncf == 0.0)
+            : (ncf >= 1.0 && ncf >= exp - 1.0 && ncf <= exp + 1.0)
+        );
+    }
+
     function isValidEarnPayload(d, task) {
       return task.active == true
-        && d.netCents == 0
-        && d.feeCents == 0
-        && d.feePlk == 0
-        && d.sweptCents == 0
-        && d.vaultCents == 0
         && (
-          (
-            (!('rewardMode' in task) || task.rewardMode == 'fixed')
-            && d.amt == task.amt
-            && (!('quantity' in d) || d.quantity == 0)
-          ) || (
-            ('rewardMode' in task)
-            && task.rewardMode == 'rate'
-            && ('quantity' in d)
-            && d.quantity is number && d.quantity > 0 && d.quantity <= 1000000
-            && (!('maxQty' in task) || task.maxQty == 0 || d.quantity <= task.maxQty)
-            && ('rateCurrency' in d) && d.rateCurrency == task.rateCurrency
-            && ('rateValue' in d) && d.rateValue == task.rateValue
-            && ('rateUnit' in d) && d.rateUnit == task.rateUnit
-            && d.amt >= 1 && d.amt <= 1000000000
-            && (
-              (
-                task.rateCurrency == 'qrk'
-                && d.amt >= task.rateValue * d.quantity - 1
-                && d.amt <= task.rateValue * d.quantity + 1
-                && (!('rateNzdCents' in d) || d.rateNzdCents == 0)
-              ) || (
-                task.rateCurrency == 'nzd'
-                && ('rateNzdCents' in d)
-                && d.rateNzdCents >= task.rateValue * d.quantity - 1
-                && d.rateNzdCents <= task.rateValue * d.quantity + 1
-                && d.rateNzdCents >= 1
-              )
+          task.get('rewardMode', 'fixed') == 'fixed'
+            ? (d.amt == task.amt && d.get('quantity', 0) == 0)
+            : (
+              task.get('rewardMode', '') == 'rate'
+              && task.get('rateCurrency', '') in ['qrk', 'nzd']
+              && task.get('rateValue', 0) is number
+              && task.get('rateValue', 0) >= 1
+              && ('rateUnit' in task) && task.rateUnit is string
+              && ('quantity' in d) && d.quantity is number
+              && isValidRateEarn(d, task)
             )
-          )
         );
+    }
+
+    function isValidEarnCreate(householdId, d) {
+      return d.keys().hasOnly([
+          'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
+          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName',
+          'quantity', 'rateUnit', 'rateCurrency', 'rateValue', 'rateNzdCents',
+          'rewardId', 'rewardTitle',
+          'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
+          'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt'
+        ])
+        && d.status == 'pending'
+        && d.decidedBy == '' && d.decidedByName == '' && d.decisionNote == ''
+        && d.targetUid == '' && d.targetName == '' && d.rewardId == '' && d.rewardTitle == ''
+        && d.feePlk == 0 && d.incTotal == 0 && d.capex == 0 && d.opex == 0
+        && d.leftCents == 0 && d.netCents == 0 && d.feeCents == 0 && d.sweptCents == 0 && d.vaultCents == 0
+        && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 60
+        && d.taskName is string && d.taskName.size() <= 80
+        && d.note is string && d.note.size() <= 300
+        && d.photoData is string && d.photoData.size() <= 80000
+        && isValidDateStr(d.date)
+        && isSafeUrlOrEmpty(d.proofUrl)
+        && d.amt is number && d.amt >= 1 && d.amt <= 1000000000
+        && isValidId(d.taskId)
+        && isValidEarnTx(householdId, d);
+    }
+
+    function isValidEarnTx(householdId, d) {
+      let tp = taskPath(householdId, d.taskId);
+      return exists(tp) && isValidEarnPayload(d, get(tp).data);
+    }
+
+    function isValidRewardTx(householdId, d) {
+      let rp = rewardPath(householdId, d.rewardId);
+      return exists(rp) && get(rp).data.active == true
+        && d.amt == get(rp).data.costPlk
+        && d.netCents == get(rp).data.cashBackedCents
+        && d.feeCents == 0 && d.feePlk == 0 && d.sweptCents == 0 && d.vaultCents == 0;
     }
 
     function isValidMemberTxPayload(householdId, d) {
       return (
-        d.type == 'earn'
-        && isValidId(d.taskId)
-        && exists(taskPath(householdId, d.taskId))
-        && isValidEarnPayload(d, get(taskPath(householdId, d.taskId)).data)
+        d.type == 'earn' && d.taskId != '' && isValidEarnTx(householdId, d)
       ) || (
-        d.type == 'reward'
-        && isValidId(d.rewardId)
-        && exists(rewardPath(householdId, d.rewardId))
-        && get(rewardPath(householdId, d.rewardId)).data.active == true
-        && d.amt == get(rewardPath(householdId, d.rewardId)).data.costPlk
-        && d.netCents == get(rewardPath(householdId, d.rewardId)).data.cashBackedCents
-        && d.feeCents == 0
-        && d.feePlk == 0
-        && d.sweptCents == 0
-        && d.vaultCents == 0
+        d.type == 'reward' && d.rewardId != '' && isValidRewardTx(householdId, d)
       ) || (
-        d.type == 'cashout'
-        && d.amt > 0
-        && d.netCents == 0
-        && d.feeCents == 0
-        && d.feePlk == 0
-        && d.sweptCents == 0
-        && d.vaultCents == 0
+        d.type == 'cashout' && d.amt > 0
+        && d.netCents == 0 && d.feeCents == 0 && d.feePlk == 0 && d.sweptCents == 0 && d.vaultCents == 0
       ) || (
-        d.type == 'transfer'
-        && d.amt > 0
-        && isValidId(d.targetUid)
-        && d.targetUid != request.auth.uid
+        d.type == 'transfer' && d.amt > 0
+        && d.targetUid != '' && d.targetUid != request.auth.uid
         && exists(memberPath(householdId, d.targetUid))
-        && d.netCents == 0
-        && d.feeCents == 0
-        && d.sweptCents == 0
-        && d.vaultCents == 0
+        && d.netCents == 0 && d.feeCents == 0 && d.sweptCents == 0 && d.vaultCents == 0
       );
     }
 
@@ -329,13 +345,14 @@ service cloud.firestore {
     }
 
     function isValidTransaction(d, txId) {
-      return d.keys().hasAll([
+      let ks = d.keys();
+      return ks.hasAll([
           'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
           'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle',
           'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
           'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt'
         ])
-        && d.keys().hasOnly([
+        && ks.hasOnly([
           'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
           'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName',
           'quantity', 'rateUnit', 'rateCurrency', 'rateValue', 'rateNzdCents',
@@ -344,9 +361,8 @@ service cloud.firestore {
           'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt', 'decidedAt'
         ])
         && d.id == txId
-        && isValidId(d.id)
         && d.type in ['deposit', 'adhoc', 'earn', 'cashout', 'reward', 'transfer', 'close', 'vault', 'rule', 'pool_reset']
-        && isValidId(d.by)
+        && d.by is string && d.by.size() >= 1 && d.by.size() <= 128
         && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 60
         && d.status in ['pending', 'approved', 'rejected', 'cancelled']
         && isValidDateStr(d.date)
@@ -896,50 +912,57 @@ service cloud.firestore {
         allow create: if isVerified()
           && isValidId(householdId)
           && isValidId(txId)
-          && isValidTransaction(incoming(), txId)
+          && incoming().id == txId
           && incoming().by == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
-            (
-              isHouseholdMember(householdId)
-              && incoming().status == 'pending'
-              && incoming().decidedBy == ''
-              && isValidMemberTxPayload(householdId, incoming())
-            ) ||
-            (
-              isHouseholdAdmin(householdId)
-              && incoming().status in ['pending', 'approved']
+            incoming().type == 'earn'
+              ? (isHouseholdMember(householdId) && isValidEarnCreate(householdId, incoming()))
+              : (
+              isValidTransaction(incoming(), txId)
               && (
-                incoming().type in ['deposit', 'close', 'vault', 'rule'] ||
                 (
-                  incoming().type == 'adhoc'
-                  && incoming().amt == 0
-                  && incoming().feePlk == 0
-                  && incoming().netCents == 0
-                  && incoming().feeCents == 0
-                  && incoming().sweptCents == 0
-                  && incoming().vaultCents == 0
-                  && incoming().leftCents > 0
-                  && incoming().incTotal == incoming().leftCents + incoming().capex + incoming().opex
-                  && incoming().note.size() >= 1
+                  isHouseholdMember(householdId)
+                  && incoming().status == 'pending'
+                  && incoming().decidedBy == ''
+                  && isValidMemberTxPayload(householdId, incoming())
                 ) ||
                 (
-                  incoming().type == 'pool_reset'
-                  && incoming().status == 'approved'
-                  && incoming().amt == 0
-                  && incoming().feePlk == 0
-                  && incoming().netCents == 0
-                  && incoming().feeCents == 0
-                  && incoming().sweptCents == 0
-                  && incoming().vaultCents == 0
-                  && incoming().note.size() >= 1
-                  && ('poolResetId' in incoming())
-                  && isValidId(incoming().poolResetId)
-                  && existsAfter(poolResetPath(householdId, incoming().poolResetId))
-                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.status == 'approved'
-                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.ledgerTxId == txId
-                  && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.approvals.hasAll(getAfter(poolResetPath(householdId, incoming().poolResetId)).data.requiredApprovers)
+                  isHouseholdAdmin(householdId)
+                  && incoming().status in ['pending', 'approved']
+                  && (
+                    incoming().type in ['deposit', 'close', 'vault', 'rule'] ||
+                    (
+                      incoming().type == 'adhoc'
+                      && incoming().amt == 0
+                      && incoming().feePlk == 0
+                      && incoming().netCents == 0
+                      && incoming().feeCents == 0
+                      && incoming().sweptCents == 0
+                      && incoming().vaultCents == 0
+                      && incoming().leftCents > 0
+                      && incoming().incTotal == incoming().leftCents + incoming().capex + incoming().opex
+                      && incoming().note.size() >= 1
+                    ) ||
+                    (
+                      incoming().type == 'pool_reset'
+                      && incoming().status == 'approved'
+                      && incoming().amt == 0
+                      && incoming().feePlk == 0
+                      && incoming().netCents == 0
+                      && incoming().feeCents == 0
+                      && incoming().sweptCents == 0
+                      && incoming().vaultCents == 0
+                      && incoming().note.size() >= 1
+                      && ('poolResetId' in incoming())
+                      && isValidId(incoming().poolResetId)
+                      && existsAfter(poolResetPath(householdId, incoming().poolResetId))
+                      && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.status == 'approved'
+                      && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.ledgerTxId == txId
+                      && getAfter(poolResetPath(householdId, incoming().poolResetId)).data.approvals.hasAll(getAfter(poolResetPath(householdId, incoming().poolResetId)).data.requiredApprovers)
+                    )
+                  )
                 )
               )
             )

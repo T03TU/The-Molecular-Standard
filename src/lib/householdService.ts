@@ -589,6 +589,25 @@ export async function submitEarnClaim(
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
   } catch (err) {
+    console.error('Earn claim payload diagnostics:', {
+      taskActive: task.active,
+      taskRewardMode: task.rewardMode ?? 'missing',
+      taskRateCurrency: task.rateCurrency ?? 'missing',
+      taskRateValue: task.rateValue ?? 'missing',
+      taskRateUnit: task.rateUnit ?? 'missing',
+      taskMaxQty: task.maxQty ?? 'missing',
+      amt: payload.amt,
+      quantity: rateFields.quantity ?? 'none',
+      rateCurrency: rateFields.rateCurrency ?? 'none',
+      rateValue: rateFields.rateValue ?? 'none',
+      rateUnit: rateFields.rateUnit ?? 'none',
+      rateNzdCents: rateFields.rateNzdCents ?? 'none',
+      dateValid: /^\d{4}-\d{2}-\d{2}$/.test(payload.date),
+      noteLen: payload.note.length,
+      proofUrlLen: payload.proofUrl.length,
+      photoDataLen: payload.photoData.length,
+      keyCount: Object.keys(payload).length,
+    });
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${id}`);
   }
   if (notifyCtx) {

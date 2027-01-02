@@ -94,6 +94,7 @@ export function handleFirestoreError(
     operationType,
     path: safePath,
   };
+  console.error('Firestore operation failed:', errInfo);
   throw new Error(JSON.stringify(errInfo));
 }
 
