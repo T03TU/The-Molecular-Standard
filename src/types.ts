@@ -3,6 +3,8 @@ import type { Timestamp } from 'firebase/firestore';
 export type MemberRole = 'admin' | 'member';
 export type PaydayFrequency = 'weekly' | 'fortnightly' | 'monthly';
 export type TaskLimit = 'day' | 'any';
+export type TaskRewardMode = 'fixed' | 'rate';
+export type TaskRateCurrency = 'qrk' | 'nzd';
 export type TxType =
   | 'deposit'
   | 'adhoc'
@@ -123,11 +125,16 @@ export interface HouseholdGoal {
 export interface HouseholdTask {
   id: string;
   name: string;
-  amt: number; // integer Plancks
+  amt: number; // integer Plancks (fixed reward, or nominal reference >= 100 for rate tasks)
   limit: TaskLimit;
   proof: string;
   category: string;
   active: boolean;
+  rewardMode?: TaskRewardMode; // defaults to 'fixed' for legacy tasks
+  rateCurrency?: TaskRateCurrency; // 'qrk' | 'nzd' when rewardMode === 'rate'
+  rateValue?: number; // integer Plancks/unit (qrk) or integer NZD cents/unit (nzd)
+  rateUnit?: string; // e.g. 'km', 'gym session', 'hour'
+  maxQty?: number; // 0 = no cap, else max decimal units per claim
   createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -162,6 +169,11 @@ export interface LedgerTransaction {
   targetName: string;
   taskId: string;
   taskName: string;
+  quantity?: number;
+  rateUnit?: string;
+  rateCurrency?: '' | TaskRateCurrency;
+  rateValue?: number;
+  rateNzdCents?: number;
   rewardId: string;
   rewardTitle: string;
   poolResetId?: string;
@@ -248,6 +260,11 @@ export const SCHEMA_LIMITS = {
   TARGET_MAX_PLK: 1000000000,
   TASK_AMT_MIN_PLK: 100, // 1 QRK
   TASK_AMT_MAX_PLK: 100000000,
+  TASK_RATE_UNIT_MAX: 24,
+  TASK_RATE_VALUE_MIN: 1,
+  TASK_RATE_VALUE_MAX: 100000000,
+  TASK_QTY_MAX: 1000000,
+  TASK_RATE_NZD_CENTS_MAX: 1000000000,
   REWARD_COST_MIN_PLK: 100, // 1 QRK
   REWARD_COST_MAX_PLK: 100000000,
   FEE_MAX_PCT: 50,

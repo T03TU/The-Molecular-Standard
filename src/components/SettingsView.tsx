@@ -1,7 +1,16 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Check, Copy, Eye, EyeOff, ImagePlus, RefreshCw, Shield, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
-import { MEMBER_COLORS, PLK_PER_QRK, shrinkProofImage } from '../lib/economy';
+import {
+  MEMBER_COLORS,
+  PLK_PER_QRK,
+  formatNzd,
+  formatQrk,
+  formatQty,
+  formatTaskRate,
+  isRateTask,
+  shrinkProofImage,
+} from '../lib/economy';
 import { CurrencyValue } from './CurrencyValue';
 import { DualCurrencyInput } from './DualCurrencyInput';
 import { maskEmail } from '../lib/crypto';
@@ -36,6 +45,8 @@ import type {
   HouseholdReward,
   HouseholdTask,
   TaskLimit,
+  TaskRateCurrency,
+  TaskRewardMode,
 } from '../types';
 import { SCHEMA_LIMITS } from '../types';
 import { HOUSEHOLD_ICON_PRESETS, HouseholdIcon } from './HouseholdIcon';
@@ -178,7 +189,12 @@ export function SettingsView({
   // Task form state
   const [editTaskId, setEditTaskId] = useState<string | undefined>();
   const [tName, setTName] = useState('');
+  const [tRewardMode, setTRewardMode] = useState<TaskRewardMode>('fixed');
   const [tQrk, setTQrk] = useState('50');
+  const [tRateCurrency, setTRateCurrency] = useState<TaskRateCurrency>('nzd');
+  const [tRateAmount, setTRateAmount] = useState('3.00');
+  const [tRateUnit, setTRateUnit] = useState('km');
+  const [tMaxQty, setTMaxQty] = useState('');
   const [tLimit, setTLimit] = useState<TaskLimit>('day');
   const [tCat, setTCat] = useState('Fitness');
   const [tProof, setTProof] = useState('');
@@ -341,7 +357,12 @@ export function SettingsView({
   function resetTaskForm() {
     setEditTaskId(undefined);
     setTName('');
+    setTRewardMode('fixed');
     setTQrk('50');
+    setTRateCurrency('nzd');
+    setTRateAmount('3.00');
+    setTRateUnit('km');
+    setTMaxQty('');
     setTLimit('day');
     setTCat('Fitness');
     setTProof('');
@@ -359,6 +380,11 @@ export function SettingsView({
         proof: tProof,
         category: tCat,
         active: true,
+        rewardMode: tRewardMode,
+        rateCurrency: tRateCurrency,
+        rateAmount: Number(tRateAmount),
+        rateUnit: tRateUnit,
+        maxQty: tMaxQty.trim() ? Number(tMaxQty) : 0,
       });
       notify(editTaskId ? 'Task updated.' : 'Task added.', 'sage');
       resetTaskForm();
@@ -1144,35 +1170,177 @@ export function SettingsView({
                 maxLength={SCHEMA_LIMITS.TASK_NAME_MAX}
                 value={tName}
                 onChange={(e) => setTName(e.target.value)}
-                className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory"
+                placeholder={tRewardMode === 'rate' ? 'e.g. Outdoor walking' : 'e.g. Read 20 pages'}
+                className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory placeholder:text-stone-dim"
               />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-              <DualCurrencyInput
-                id="tQrk"
-                label="Task reward"
-                canonicalUnit="qrk"
-                min={0.01}
-                max={1000000}
-                step={1}
-                required
-                compact
-                value={tQrk}
-                onChange={setTQrk}
-              />
-              <div>
-                <label htmlFor="tLimit" className="block text-xs text-stone mb-1">Frequency</label>
-                <select
-                  id="tLimit"
-                  value={tLimit}
-                  onChange={(e) => setTLimit(e.target.value as TaskLimit)}
-                  className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory"
-                >
-                  <option value="day">Once a day</option>
-                  <option value="any">Each time</option>
-                </select>
+
+            <div>
+              <span className="block text-xs text-stone mb-1.5">Reward calculation</span>
+              <div
+                className="grid grid-cols-2 gap-1 p-1 bg-obsidian border border-line rounded-lg"
+                role="group"
+                aria-label="Task reward calculation mode"
+              >
+                {([
+                  ['fixed', 'Fixed amount'],
+                  ['rate', 'Rate-based'],
+                ] as const).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setTRewardMode(val)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      tRewardMode === val
+                        ? 'bg-gold text-obsidian font-semibold'
+                        : 'text-stone hover:text-ivory'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
+
+            {tRewardMode === 'fixed' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <DualCurrencyInput
+                  id="tQrk"
+                  label="Task reward"
+                  canonicalUnit="qrk"
+                  min={0.01}
+                  max={1000000}
+                  step={1}
+                  required
+                  compact
+                  value={tQrk}
+                  onChange={setTQrk}
+                />
+                <div>
+                  <label htmlFor="tLimit" className="block text-xs text-stone mb-1">Frequency</label>
+                  <select
+                    id="tLimit"
+                    value={tLimit}
+                    onChange={(e) => setTLimit(e.target.value as TaskLimit)}
+                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory"
+                  >
+                    <option value="day">Once a day</option>
+                    <option value="any">Each time</option>
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div>
+                    <span className="block text-xs text-stone mb-1">Rate currency</span>
+                    <div
+                      className="grid grid-cols-2 gap-1 p-1 bg-obsidian border border-line rounded-lg"
+                      role="group"
+                      aria-label="Rate currency"
+                    >
+                      {([
+                        ['nzd', 'NZD ($)'],
+                        ['qrk', 'QRK'],
+                      ] as const).map(([curr, label]) => (
+                        <button
+                          key={curr}
+                          type="button"
+                          onClick={() => setTRateCurrency(curr)}
+                          className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                            tRateCurrency === curr
+                              ? 'bg-gold text-obsidian font-semibold'
+                              : 'text-stone hover:text-ivory'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="tRateAmount" className="block text-xs text-stone mb-1">
+                      Rate per unit ({tRateCurrency === 'nzd' ? 'NZD' : 'QRK'})
+                    </label>
+                    <input
+                      id="tRateAmount"
+                      type="number"
+                      min={0.01}
+                      max={1000000}
+                      step="any"
+                      required
+                      value={tRateAmount}
+                      onChange={(e) => setTRateAmount(e.target.value)}
+                      placeholder={tRateCurrency === 'nzd' ? '3.00' : '10'}
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="tRateUnit" className="block text-xs text-stone mb-1">
+                      Unit label
+                    </label>
+                    <input
+                      id="tRateUnit"
+                      type="text"
+                      required
+                      maxLength={SCHEMA_LIMITS.TASK_RATE_UNIT_MAX}
+                      value={tRateUnit}
+                      onChange={(e) => setTRateUnit(e.target.value)}
+                      placeholder="km, gym session, hour"
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory placeholder:text-stone-dim"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tMaxQty" className="block text-xs text-stone mb-1">
+                      Max per claim (optional)
+                    </label>
+                    <input
+                      id="tMaxQty"
+                      type="number"
+                      min={0}
+                      max={SCHEMA_LIMITS.TASK_QTY_MAX}
+                      step="any"
+                      value={tMaxQty}
+                      onChange={(e) => setTMaxQty(e.target.value)}
+                      placeholder="No cap"
+                      className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-ivory placeholder:text-stone-dim"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="tLimitRate" className="block text-xs text-stone mb-1">Frequency</label>
+                  <select
+                    id="tLimitRate"
+                    value={tLimit}
+                    onChange={(e) => setTLimit(e.target.value as TaskLimit)}
+                    className="w-full bg-obsidian border border-line-strong rounded-lg px-3 py-2 text-sm text-ivory"
+                  >
+                    <option value="day">Once a day</option>
+                    <option value="any">Each time</option>
+                  </select>
+                </div>
+
+                {Number(tRateAmount) > 0 && tRateUnit.trim() && (
+                  <p className="text-xs text-stone border-t border-line/70 pt-2 font-mono tabular-nums">
+                    Preview:{' '}
+                    <span className="text-gold-bright">
+                      {tRateCurrency === 'nzd'
+                        ? formatNzd(Math.round(Number(tRateAmount) * 100))
+                        : formatQrk(Math.round(Number(tRateAmount) * PLK_PER_QRK))}{' '}
+                      / {tRateUnit.trim()}
+                    </span>
+                    {Number(tMaxQty) > 0
+                      ? ` · Max ${formatQty(Number(tMaxQty))} ${tRateUnit.trim()} per claim`
+                      : ' · No cap per claim'}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div>
               <label htmlFor="tCat" className="block text-xs text-stone mb-1">Category</label>
               <input
@@ -1227,40 +1395,60 @@ export function SettingsView({
                 </tr>
               </thead>
               <tbody>
-                {tasks.map((t) => (
-                  <tr key={t.id} className="border-b border-line/60 last:border-b-0">
-                    <td className="py-3 px-4">
-                      <p className="text-ivory font-medium">{t.name}</p>
-                      <p className="text-xs text-stone-dim">
-                        {t.category} · {t.limit === 'day' ? 'Daily' : 'Each time'} · {t.proof}
-                      </p>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
-                      <CurrencyValue plk={t.amt} />
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditTaskId(t.id);
-                            setTName(t.name);
-                            setTQrk(String(t.amt / PLK_PER_QRK));
-                            setTLimit(t.limit);
-                            setTCat(t.category);
-                            setTProof(t.proof);
-                          }}
-                          className="text-xs text-gold hover:text-gold-bright cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await deleteTask(household.id, t.id, currentMember);
-                              notify('Task removed.', 'gold');
-                            } catch (err) {
+                {tasks.map((t) => {
+                  const rateBased = isRateTask(t);
+                  return (
+                    <tr key={t.id} className="border-b border-line/60 last:border-b-0">
+                      <td className="py-3 px-4">
+                        <p className="text-ivory font-medium">{t.name}</p>
+                        <p className="text-xs text-stone-dim">
+                          {t.category} · {t.limit === 'day' ? 'Daily' : 'Each time'}
+                          {rateBased && t.maxQty && t.maxQty > 0
+                            ? ` · Max ${formatQty(t.maxQty)} ${t.rateUnit}`
+                            : ''}
+                          {' · '}
+                          {t.proof}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-xs text-gold-bright tabular-nums whitespace-nowrap">
+                        {rateBased ? formatTaskRate(t) : <CurrencyValue plk={t.amt} />}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditTaskId(t.id);
+                              setTName(t.name);
+                              if (isRateTask(t) && t.rateCurrency && t.rateValue) {
+                                setTRewardMode('rate');
+                                setTRateCurrency(t.rateCurrency);
+                                setTRateAmount(String(t.rateValue / 100));
+                                setTRateUnit(t.rateUnit || '');
+                                setTMaxQty(t.maxQty && t.maxQty > 0 ? String(t.maxQty) : '');
+                              } else {
+                                setTRewardMode('fixed');
+                                setTQrk(String(t.amt / PLK_PER_QRK));
+                                setTRateCurrency('nzd');
+                                setTRateAmount('3.00');
+                                setTRateUnit('km');
+                                setTMaxQty('');
+                              }
+                              setTLimit(t.limit);
+                              setTCat(t.category);
+                              setTProof(t.proof);
+                            }}
+                            className="text-xs text-gold hover:text-gold-bright cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await deleteTask(household.id, t.id, currentMember);
+                                notify('Task removed.', 'gold');
+                              } catch (err) {
                               notify(friendlyFirestoreMessage(err), 'error');
                             }
                           }}
@@ -1271,8 +1459,9 @@ export function SettingsView({
                         </button>
                       </div>
                     </td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

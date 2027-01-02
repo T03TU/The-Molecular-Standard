@@ -20,7 +20,10 @@ import {
   DEFAULT_TARGET_PLK,
   DEFAULT_TASKS,
   PLK_PER_QRK,
+  calculateRateTaskReward,
+  formatQty,
   generateInviteCode,
+  isRateTask,
   makeId,
   quoteCashout,
   sanitizeStr,
@@ -92,6 +95,8 @@ import type {
   PaydayFrequency,
   PoolResetProposal,
   TaskLimit,
+  TaskRateCurrency,
+  TaskRewardMode,
   TxStatus,
   TxType,
   UserMembership,
@@ -533,7 +538,11 @@ export async function submitEarnClaim(
   note: string,
   proofUrl: string,
   photoData: string,
-  notifyCtx?: NotificationContext
+  notifyCtx?: NotificationContext,
+  rateOptions?: {
+    quantity: number;
+    rateCentsPerPlk: number;
+  }
 ): Promise<void> {
   assertPermission(member, 'transactions:submit');
   const safeUrl = sanitizeSafeUrl(sanitizeStr(proofUrl, SCHEMA_LIMITS.PROOF_URL_MAX));
@@ -542,14 +551,40 @@ export async function submitEarnClaim(
   }
   const id = makeId('tx');
   const cleanNote = sanitizeStr(note, SCHEMA_LIMITS.NOTE_MAX);
+
+  let amt = task.amt;
+  let rateFields: Record<string, string | number> = {};
+  let notifDetail = cleanNote || 'Proof attached';
+
+  if (isRateTask(task)) {
+    const qty = rateOptions?.quantity ?? 0;
+    const rateCentsPerPlk = rateOptions?.rateCentsPerPlk ?? 0;
+    const calc = calculateRateTaskReward(task, qty, rateCentsPerPlk);
+    if (!calc.valid) {
+      throw new Error(calc.error);
+    }
+    amt = calc.plk;
+    const rateCurrency = task.rateCurrency === 'nzd' ? 'nzd' : 'qrk';
+    const rateUnit = sanitizeStr(task.rateUnit || 'unit', SCHEMA_LIMITS.TASK_RATE_UNIT_MAX);
+    rateFields = {
+      quantity: qty,
+      rateUnit,
+      rateCurrency,
+      rateValue: Math.round(task.rateValue ?? 0),
+      rateNzdCents: rateCurrency === 'nzd' ? calc.nzdCents : 0,
+    };
+    notifDetail = `${formatQty(qty)} ${rateUnit} · ${cleanNote || 'Proof attached'}`;
+  }
+
   const payload = {
     ...emptyTxBase(id, 'earn', member.uid, member.displayName, 'pending', date),
     taskId: task.id,
     taskName: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
-    amt: task.amt,
+    amt,
     note: cleanNote,
     proofUrl: safeUrl,
     photoData: photoData.slice(0, SCHEMA_LIMITS.PHOTO_DATA_MAX),
+    ...rateFields,
   };
   try {
     await setDoc(doc(db, 'households', householdId, 'transactions', id), payload);
@@ -561,8 +596,8 @@ export async function submitEarnClaim(
       id,
       type: 'earn',
       title: sanitizeStr(task.name, SCHEMA_LIMITS.TASK_NAME_MAX),
-      detail: cleanNote || 'Proof attached',
-      amtPlk: task.amt,
+      detail: sanitizeStr(notifDetail, 160),
+      amtPlk: amt,
       date,
     });
   }
@@ -983,36 +1018,82 @@ export async function saveTask(
     proof: string;
     category: string;
     active: boolean;
+    rewardMode?: TaskRewardMode;
+    rateCurrency?: TaskRateCurrency;
+    rateAmount?: number; // human QRK or NZD per unit
+    rateUnit?: string;
+    maxQty?: number; // 0 or undefined = no cap
   }
 ): Promise<void> {
   assertPermission(admin, 'tasks:manage', 'Only household Admins can create or edit tasks.');
   const adminUid = admin.uid;
   const id = input.id || makeId('task');
-  const amt = Math.max(
+  const rewardMode: TaskRewardMode = input.rewardMode === 'rate' ? 'rate' : 'fixed';
+
+  let amt = Math.max(
     SCHEMA_LIMITS.TASK_AMT_MIN_PLK,
     Math.min(SCHEMA_LIMITS.TASK_AMT_MAX_PLK, Math.round(input.qrk * PLK_PER_QRK))
   );
+  let rateCurrency: TaskRateCurrency = 'qrk';
+  let rateValue = 0;
+  let rateUnit = '';
+  let maxQty = 0;
+
+  if (rewardMode === 'rate') {
+    rateCurrency = input.rateCurrency === 'nzd' ? 'nzd' : 'qrk';
+    const rawRate = Number(input.rateAmount ?? 0);
+    if (!Number.isFinite(rawRate) || rawRate <= 0) {
+      throw new Error('Enter a per-unit rate greater than 0.');
+    }
+    rateValue = Math.round(rawRate * 100);
+    if (rateValue < SCHEMA_LIMITS.TASK_RATE_VALUE_MIN || rateValue > SCHEMA_LIMITS.TASK_RATE_VALUE_MAX) {
+      throw new Error(
+        rateCurrency === 'nzd'
+          ? 'Rate must be between $0.01 and $1,000,000.00 per unit.'
+          : 'Rate must be between 0.01 and 1,000,000 QRK per unit.'
+      );
+    }
+    rateUnit = sanitizeStr(input.rateUnit || '', SCHEMA_LIMITS.TASK_RATE_UNIT_MAX);
+    if (!rateUnit) {
+      throw new Error('Specify a unit label (for example: km, gym session, or hour).');
+    }
+    const rawMax = Number(input.maxQty ?? 0);
+    if (!Number.isFinite(rawMax) || rawMax < 0 || rawMax > SCHEMA_LIMITS.TASK_QTY_MAX) {
+      throw new Error(`Max quantity cap must be between 0 and ${SCHEMA_LIMITS.TASK_QTY_MAX}.`);
+    }
+    maxQty = rawMax > 0 ? rawMax : 0;
+    // Keep required legacy amt field populated within [100, 100000000] PLK
+    amt = Math.max(
+      SCHEMA_LIMITS.TASK_AMT_MIN_PLK,
+      Math.min(SCHEMA_LIMITS.TASK_AMT_MAX_PLK, rateValue)
+    );
+  }
+
+  const taskFields = {
+    name: sanitizeStr(input.name, SCHEMA_LIMITS.TASK_NAME_MAX),
+    amt,
+    limit: input.limit,
+    proof: sanitizeStr(input.proof, SCHEMA_LIMITS.TASK_PROOF_MAX),
+    category: sanitizeStr(input.category || 'General', SCHEMA_LIMITS.CATEGORY_MAX),
+    active: input.active,
+    rewardMode,
+    rateCurrency,
+    rateValue,
+    rateUnit,
+    maxQty,
+  };
+
   const ref = doc(db, 'households', householdId, 'tasks', id);
   try {
     if (input.id) {
       await updateDoc(ref, {
-        name: sanitizeStr(input.name, SCHEMA_LIMITS.TASK_NAME_MAX),
-        amt,
-        limit: input.limit,
-        proof: sanitizeStr(input.proof, SCHEMA_LIMITS.TASK_PROOF_MAX),
-        category: sanitizeStr(input.category || 'General', SCHEMA_LIMITS.CATEGORY_MAX),
-        active: input.active,
+        ...taskFields,
         updatedAt: serverTimestamp(),
       });
     } else {
       await setDoc(ref, {
         id,
-        name: sanitizeStr(input.name, SCHEMA_LIMITS.TASK_NAME_MAX),
-        amt,
-        limit: input.limit,
-        proof: sanitizeStr(input.proof, SCHEMA_LIMITS.TASK_PROOF_MAX),
-        category: sanitizeStr(input.category || 'General', SCHEMA_LIMITS.CATEGORY_MAX),
-        active: input.active,
+        ...taskFields,
         createdBy: adminUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1280,7 +1361,7 @@ export async function seedSampleLedgerEntries(
     note: 'Sample fortnightly household pay day',
   });
 
-  const sampleTasks = tasks.filter((t) => t.active).slice(0, 4);
+  const sampleTasks = tasks.filter((t) => t.active && !isRateTask(t)).slice(0, 4);
   for (const t of sampleTasks) {
     const id = makeId('tx');
     batch.set(doc(db, 'households', household.id, 'transactions', id), {

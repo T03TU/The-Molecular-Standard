@@ -28,7 +28,9 @@ import { ROLE_LABELS, hasPermission } from '../lib/rbac';
 import { HouseholdIcon } from './HouseholdIcon';
 import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ReleaseNotesModal } from './ReleaseNotesModal';
 import { useCurrency } from './CurrencyContext';
+import { APP_VERSION_TAG } from '../lib/releases';
 
 interface AppShellProps {
   household: Household;
@@ -84,6 +86,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const { mode: currencyMode, setMode: setCurrencyMode } = useCurrency();
   const isAdmin = hasPermission(currentMember, 'treasury:manage');
 
@@ -330,6 +333,20 @@ export function AppShell({
               <span className={onLockApp ? 'sr-only' : ''}>Sign out</span>
             </button>
           </div>
+          <div className="pt-2 mt-1 border-t border-line/60 flex items-center justify-between gap-2 px-1">
+            <span className="text-[11px] text-stone-dim">Version</span>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setReleaseNotesOpen(true);
+              }}
+              className="font-mono text-xs tabular-nums text-gold hover:text-gold-bright px-2 py-0.5 rounded-md border border-line hover:border-line-strong bg-obsidian/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="View release notes and changelog"
+            >
+              {APP_VERSION_TAG}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -471,6 +488,11 @@ export function AppShell({
           </div>
         </nav>
       </div>
+
+      <ReleaseNotesModal
+        open={releaseNotesOpen}
+        onClose={() => setReleaseNotesOpen(false)}
+      />
     </div>
   );
 }

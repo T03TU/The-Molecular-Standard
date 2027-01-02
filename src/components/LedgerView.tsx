@@ -2,6 +2,7 @@ import { useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } f
 import { Download, ExternalLink, Lock, Search, ShieldCheck, X } from 'lucide-react';
 import { CurrencyValue } from './CurrencyValue';
 import { sanitizeSafeUrl } from '../lib/crypto';
+import { formatTxRateBreakdown } from '../lib/economy';
 import { decryptEncryptedLedgerJson, exportEncryptedLedgerJson } from '../lib/householdService';
 import { hasPermission } from '../lib/rbac';
 import type { Household, HouseholdMember, LedgerTransaction, TxStatus, TxType } from '../types';
@@ -338,6 +339,11 @@ export function LedgerView({ household, currentMember, transactions, notify }: L
                     </td>
                     <td className="py-3.5 px-4 align-top max-w-[360px]">
                       <p className="text-ivory font-medium">{entryTitle(tx)}</p>
+                      {tx.type === 'earn' && formatTxRateBreakdown(tx) && (
+                        <p className="text-xs text-stone-dim mt-0.5 font-mono tabular-nums">
+                          {formatTxRateBreakdown(tx)}
+                        </p>
+                      )}
                       {tx.note && (
                         <p className="text-xs text-stone mt-0.5 leading-relaxed break-words">
                           {tx.note}

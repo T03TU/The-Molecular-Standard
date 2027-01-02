@@ -93,18 +93,52 @@ service cloud.firestore {
         && getAfter(householdPath(householdId)).data.ownerId == request.auth.uid;
     }
 
-    function isValidMemberTxPayload(householdId, d) {
-      return (
-        d.type == 'earn'
-        && isValidId(d.taskId)
-        && exists(taskPath(householdId, d.taskId))
-        && get(taskPath(householdId, d.taskId)).data.active == true
-        && d.amt == get(taskPath(householdId, d.taskId)).data.amt
+    function isValidEarnPayload(d, task) {
+      return task.active == true
         && d.netCents == 0
         && d.feeCents == 0
         && d.feePlk == 0
         && d.sweptCents == 0
         && d.vaultCents == 0
+        && (
+          (
+            (!('rewardMode' in task) || task.rewardMode == 'fixed')
+            && d.amt == task.amt
+            && (!('quantity' in d) || d.quantity == 0)
+          ) || (
+            ('rewardMode' in task)
+            && task.rewardMode == 'rate'
+            && ('quantity' in d)
+            && d.quantity is number && d.quantity > 0 && d.quantity <= 1000000
+            && (!('maxQty' in task) || task.maxQty == 0 || d.quantity <= task.maxQty)
+            && ('rateCurrency' in d) && d.rateCurrency == task.rateCurrency
+            && ('rateValue' in d) && d.rateValue == task.rateValue
+            && ('rateUnit' in d) && d.rateUnit == task.rateUnit
+            && d.amt >= 1 && d.amt <= 1000000000
+            && (
+              (
+                task.rateCurrency == 'qrk'
+                && d.amt >= task.rateValue * d.quantity - 1
+                && d.amt <= task.rateValue * d.quantity + 1
+                && (!('rateNzdCents' in d) || d.rateNzdCents == 0)
+              ) || (
+                task.rateCurrency == 'nzd'
+                && ('rateNzdCents' in d)
+                && d.rateNzdCents >= task.rateValue * d.quantity - 1
+                && d.rateNzdCents <= task.rateValue * d.quantity + 1
+                && d.rateNzdCents >= 1
+              )
+            )
+          )
+        );
+    }
+
+    function isValidMemberTxPayload(householdId, d) {
+      return (
+        d.type == 'earn'
+        && isValidId(d.taskId)
+        && exists(taskPath(householdId, d.taskId))
+        && isValidEarnPayload(d, get(taskPath(householdId, d.taskId)).data)
       ) || (
         d.type == 'reward'
         && isValidId(d.rewardId)
@@ -250,7 +284,7 @@ service cloud.firestore {
 
     function isValidTask(d, taskId) {
       return d.keys().hasAll(['id', 'name', 'amt', 'limit', 'proof', 'category', 'active', 'createdBy', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'name', 'amt', 'limit', 'proof', 'category', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'amt', 'limit', 'proof', 'category', 'active', 'rewardMode', 'rateCurrency', 'rateValue', 'rateUnit', 'maxQty', 'createdBy', 'createdAt', 'updatedAt'])
         && d.id == taskId
         && isValidId(d.id)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
@@ -259,6 +293,20 @@ service cloud.firestore {
         && d.proof is string && d.proof.size() >= 1 && d.proof.size() <= 160
         && d.category is string && d.category.size() >= 1 && d.category.size() <= 40
         && d.active is bool
+        && (!('rewardMode' in d) || d.rewardMode in ['fixed', 'rate'])
+        && (!('rateCurrency' in d) || d.rateCurrency in ['qrk', 'nzd'])
+        && (!('rateValue' in d) || (d.rateValue is number && d.rateValue >= 0 && d.rateValue <= 100000000))
+        && (!('rateUnit' in d) || (d.rateUnit is string && d.rateUnit.size() <= 24))
+        && (!('maxQty' in d) || (d.maxQty is number && d.maxQty >= 0 && d.maxQty <= 1000000))
+        && (
+          !('rewardMode' in d)
+          || d.rewardMode == 'fixed'
+          || (
+            ('rateCurrency' in d) && d.rateCurrency in ['qrk', 'nzd']
+            && ('rateValue' in d) && d.rateValue is number && d.rateValue >= 1 && d.rateValue <= 100000000
+            && ('rateUnit' in d) && d.rateUnit is string && d.rateUnit.size() >= 1 && d.rateUnit.size() <= 24
+          )
+        )
         && isValidId(d.createdBy)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
@@ -289,7 +337,9 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'id', 'type', 'by', 'byName', 'status', 'date', 'note', 'proofUrl', 'photoData',
-          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName', 'rewardId', 'rewardTitle', 'poolResetId',
+          'amt', 'feePlk', 'targetUid', 'targetName', 'taskId', 'taskName',
+          'quantity', 'rateUnit', 'rateCurrency', 'rateValue', 'rateNzdCents',
+          'rewardId', 'rewardTitle', 'poolResetId',
           'incTotal', 'capex', 'opex', 'leftCents', 'netCents', 'feeCents', 'sweptCents', 'vaultCents',
           'decidedBy', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt', 'decidedAt'
         ])
@@ -309,6 +359,11 @@ service cloud.firestore {
         && d.targetName is string && d.targetName.size() <= 60
         && isValidOptId(d.taskId)
         && d.taskName is string && d.taskName.size() <= 80
+        && (!('quantity' in d) || (d.quantity is number && d.quantity >= 0 && d.quantity <= 1000000))
+        && (!('rateUnit' in d) || (d.rateUnit is string && d.rateUnit.size() <= 24))
+        && (!('rateCurrency' in d) || d.rateCurrency in ['', 'qrk', 'nzd'])
+        && (!('rateValue' in d) || (d.rateValue is number && d.rateValue >= 0 && d.rateValue <= 100000000))
+        && (!('rateNzdCents' in d) || (d.rateNzdCents is number && d.rateNzdCents >= 0 && d.rateNzdCents <= 1000000000))
         && isValidOptId(d.rewardId)
         && d.rewardTitle is string && d.rewardTitle.size() <= 80
         && (!('poolResetId' in d) || isValidOptId(d.poolResetId))
@@ -798,7 +853,7 @@ service cloud.firestore {
           && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amt', 'limit', 'proof', 'category', 'active', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amt', 'limit', 'proof', 'category', 'active', 'rewardMode', 'rateCurrency', 'rateValue', 'rateUnit', 'maxQty', 'updatedAt'])
           && isHouseholdAdmin(householdId);
         allow delete: if isVerified()
           && isValidId(householdId)

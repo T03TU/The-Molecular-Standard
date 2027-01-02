@@ -2,6 +2,7 @@ import type {
   DerivedEconomy,
   Household,
   HouseholdMember,
+  HouseholdTask,
   LedgerTransaction,
   PaydayFrequency,
   TaskLimit,
@@ -450,3 +451,198 @@ export function shrinkProofImage(file: File): Promise<string> {
 export function sanitizeStr(val: string, maxLen: number): string {
   return val.trim().slice(0, maxLen);
 }
+
+/** True when a task uses per-unit rate-based calculation instead of a fixed amount. */
+export function isRateTask(task: HouseholdTask): boolean {
+  return (
+    task.rewardMode === 'rate' &&
+    (task.rateCurrency === 'qrk' || task.rateCurrency === 'nzd') &&
+    typeof task.rateValue === 'number' &&
+    task.rateValue > 0 &&
+    Boolean(task.rateUnit && task.rateUnit.trim().length > 0)
+  );
+}
+
+export function formatQty(qty: number): string {
+  if (!Number.isFinite(qty)) return '0';
+  return qty.toLocaleString('en-NZ', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
+}
+
+export function formatRateUnitValue(
+  rateCurrency: 'qrk' | 'nzd',
+  rateValue: number,
+  rateUnit: string
+): string {
+  const unit = rateUnit.trim() || 'unit';
+  if (rateCurrency === 'nzd') {
+    return `${formatNzd(rateValue)} / ${unit}`;
+  }
+  return `${formatQrk(rateValue)} / ${unit}`;
+}
+
+export function formatTaskRate(task: HouseholdTask): string {
+  if (!isRateTask(task) || !task.rateCurrency || !task.rateValue || !task.rateUnit) {
+    return formatQrk(task.amt);
+  }
+  return formatRateUnitValue(task.rateCurrency, task.rateValue, task.rateUnit);
+}
+
+export interface RateCalculationResult {
+  valid: boolean;
+  error: string;
+  plk: number;
+  nzdCents: number;
+  formulaText: string;
+}
+
+export function calculateRateTaskReward(
+  task: HouseholdTask,
+  rawQuantity: number,
+  rateCentsPerPlk: number
+): RateCalculationResult {
+  const unit = (task.rateUnit || 'unit').trim();
+  const rateCurrency = task.rateCurrency === 'nzd' ? 'nzd' : 'qrk';
+  const rateValue = task.rateValue ?? 0;
+  const maxQty = task.maxQty ?? 0;
+
+  if (!isRateTask(task)) {
+    return {
+      valid: false,
+      error: 'This task does not have a valid rate configured.',
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+  if (!Number.isFinite(rawQuantity) || rawQuantity <= 0) {
+    return {
+      valid: false,
+      error: `Enter a quantity greater than 0 (${unit}).`,
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+  if (rawQuantity > SCHEMA_LIMITS.TASK_QTY_MAX) {
+    return {
+      valid: false,
+      error: `Quantity cannot exceed ${formatQty(SCHEMA_LIMITS.TASK_QTY_MAX)} ${unit}.`,
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+  if (maxQty > 0 && rawQuantity > maxQty) {
+    return {
+      valid: false,
+      error: `Maximum allowed per claim is ${formatQty(maxQty)} ${unit}.`,
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+
+  if (rateCurrency === 'qrk') {
+    const plk = Math.round(rateValue * rawQuantity);
+    if (plk < 1) {
+      return {
+        valid: false,
+        error: 'Quantity is too small — reward rounds below 0.01 QRK.',
+        plk: 0,
+        nzdCents: 0,
+        formulaText: '',
+      };
+    }
+    if (plk > SCHEMA_LIMITS.TASK_RATE_NZD_CENTS_MAX) {
+      return {
+        valid: false,
+        error: 'Calculated reward exceeds the maximum ledger limit.',
+        plk: 0,
+        nzdCents: 0,
+        formulaText: '',
+      };
+    }
+    const nzdCents = Math.floor(plk * rateCentsPerPlk);
+    return {
+      valid: true,
+      error: '',
+      plk,
+      nzdCents,
+      formulaText: `${formatQty(rawQuantity)} ${unit} × ${formatQrk(rateValue)}/${unit} = ${formatQrk(plk)}`,
+    };
+  }
+
+  // NZD-denominated rate: compute exact NZD cents, convert to integer Plancks at current exchange rate
+  const nzdCents = Math.round(rateValue * rawQuantity);
+  if (nzdCents < 1) {
+    return {
+      valid: false,
+      error: 'Quantity is too small — reward rounds below $0.01.',
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+  if (nzdCents > SCHEMA_LIMITS.TASK_RATE_NZD_CENTS_MAX) {
+    return {
+      valid: false,
+      error: 'Calculated NZD value exceeds the maximum ledger limit.',
+      plk: 0,
+      nzdCents: 0,
+      formulaText: '',
+    };
+  }
+  if (!Number.isFinite(rateCentsPerPlk) || rateCentsPerPlk <= 0) {
+    return {
+      valid: false,
+      error:
+        'The reward pool is currently $0.00, so NZD rates cannot be converted to tokens yet. Ask an Admin to record a pay day deposit first.',
+      plk: 0,
+      nzdCents,
+      formulaText: `${formatQty(rawQuantity)} ${unit} × ${formatNzd(rateValue)}/${unit} = ${formatNzd(nzdCents)}`,
+    };
+  }
+  const plk = Math.round(nzdCents / rateCentsPerPlk);
+  if (plk < 1) {
+    return {
+      valid: false,
+      error: 'Converted token reward is below 0.01 QRK. Increase the quantity.',
+      plk: 0,
+      nzdCents,
+      formulaText: '',
+    };
+  }
+  if (plk > SCHEMA_LIMITS.TASK_RATE_NZD_CENTS_MAX) {
+    return {
+      valid: false,
+      error: 'Converted token reward exceeds the maximum ledger limit.',
+      plk: 0,
+      nzdCents,
+      formulaText: '',
+    };
+  }
+  return {
+    valid: true,
+    error: '',
+    plk,
+    nzdCents,
+    formulaText: `${formatQty(rawQuantity)} ${unit} × ${formatNzd(rateValue)}/${unit} = ${formatNzd(nzdCents)} ≈ ${formatQrk(plk)}`,
+  };
+}
+
+/** Human-readable calculation summary for rate-based earn ledger entries. */
+export function formatTxRateBreakdown(tx: LedgerTransaction): string | null {
+  if (tx.type !== 'earn') return null;
+  if (!tx.quantity || tx.quantity <= 0) return null;
+  if (!tx.rateCurrency || !tx.rateValue || !tx.rateUnit) return null;
+  const unit = tx.rateUnit.trim();
+  const rateText = formatRateUnitValue(tx.rateCurrency, tx.rateValue, unit);
+  if (tx.rateCurrency === 'nzd' && tx.rateNzdCents && tx.rateNzdCents > 0) {
+    return `${formatQty(tx.quantity)} ${unit} × ${rateText} = ${formatNzd(tx.rateNzdCents)}`;
+  }
+  return `${formatQty(tx.quantity)} ${unit} × ${rateText}`;
+}
+

@@ -3,6 +3,7 @@ import { Check, ExternalLink, X } from 'lucide-react';
 import {
   formatPaydayFrequency,
   formatShortDate,
+  formatTxRateBreakdown,
   getMemberColor,
   quoteCashout,
   PLK_PER_NCL,
@@ -134,12 +135,19 @@ export function DashboardView({
 
   function txSummary(tx: LedgerTransaction): { title: string; detail: string; value: ReactNode } {
     switch (tx.type) {
-      case 'earn':
+      case 'earn': {
+        const rateText = formatTxRateBreakdown(tx);
+        const detail = rateText
+          ? tx.note
+            ? `${rateText} · ${tx.note}`
+            : rateText
+          : tx.note || 'Proof attached';
         return {
           title: tx.taskName || 'Task claim',
-          detail: tx.note || 'Proof attached',
+          detail,
           value: <CurrencyValue plk={tx.amt} prefix="+" />,
         };
+      }
       case 'cashout': {
         const est = quoteCashout(economy.rateCentsPerPlk, household.feeCash, tx.amt);
         const lockedCents = tx.status === 'approved' ? tx.netCents : est.netCents;

@@ -1,6 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { ImagePlus, Search, X } from 'lucide-react';
 import {
+  calculateRateTaskReward,
+  formatQty,
+  formatTaskRate,
+  isRateTask,
   shrinkProofImage,
   todayDateStr,
 } from '../lib/economy';
@@ -41,11 +45,19 @@ export function EarnView({
   const [selectedTask, setSelectedTask] = useState<HouseholdTask | null>(null);
 
   const [date, setDate] = useState(todayDateStr());
+  const [quantity, setQuantity] = useState('1');
   const [note, setNote] = useState('');
   const [proofUrl, setProofUrl] = useState('');
   const [photoData, setPhotoData] = useState('');
   const [photoLoading, setPhotoLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const selectedIsRate = selectedTask ? isRateTask(selectedTask) : false;
+  const parsedQty = Number(quantity);
+  const rateCalc = useMemo(() => {
+    if (!selectedTask || !selectedIsRate) return null;
+    return calculateRateTaskReward(selectedTask, parsedQty, economy.rateCentsPerPlk);
+  }, [selectedTask, selectedIsRate, parsedQty, economy.rateCentsPerPlk]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -93,6 +105,7 @@ export function EarnView({
   function openClaim(task: HouseholdTask) {
     setSelectedTask(task);
     setDate(todayDateStr());
+    setQuantity('1');
     setNote('');
     setProofUrl('');
     setPhotoData('');
@@ -103,6 +116,10 @@ export function EarnView({
     if (!selectedTask) return;
     if (date > todayDateStr()) {
       notify('You cannot claim a task in the future.', 'error');
+      return;
+    }
+    if (selectedIsRate && (!rateCalc || !rateCalc.valid)) {
+      notify(rateCalc?.error || 'Enter a valid quantity before submitting.', 'error');
       return;
     }
     if (!note.trim() && !proofUrl.trim() && !photoData) {
@@ -123,7 +140,10 @@ export function EarnView({
         note,
         proofUrl,
         photoData,
-        { household, members }
+        { household, members },
+        selectedIsRate
+          ? { quantity: parsedQty, rateCentsPerPlk: economy.rateCentsPerPlk }
+          : undefined
       );
       notify(`Claim submitted for ${selectedTask.name}. Waiting for Admin approval.`, 'sage');
       setSelectedTask(null);
@@ -188,6 +208,7 @@ export function EarnView({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((task) => {
             const doneToday = isClaimedToday(task, todayDateStr());
+            const rateBased = isRateTask(task);
             return (
               <div
                 key={task.id}
@@ -199,11 +220,14 @@ export function EarnView({
                       {task.name}
                     </h2>
                     <span className="font-mono text-sm text-gold tabular-nums whitespace-nowrap shrink-0">
-                      <CurrencyValue plk={task.amt} prefix="+" />
+                      {rateBased ? `+${formatTaskRate(task)}` : <CurrencyValue plk={task.amt} prefix="+" />}
                     </span>
                   </div>
                   <p className="text-xs text-stone-dim">
                     {task.category} · {task.limit === 'day' ? 'Once a day' : 'Each time achieved'}
+                    {rateBased && task.maxQty && task.maxQty > 0
+                      ? ` · Max ${formatQty(task.maxQty)} ${task.rateUnit}`
+                      : ''}
                   </p>
                   <p className="text-sm text-stone">
                     Proof: {task.proof}
@@ -244,7 +268,12 @@ export function EarnView({
                 <p className="text-xs text-gold uppercase tracking-wider mb-1">Submit Claim</p>
                 <h2 className="font-serif text-3xl text-gold-bright">{selectedTask.name}</h2>
                 <p className="text-xs text-stone font-mono tabular-nums mt-1">
-                  Reward: <CurrencyValue plk={selectedTask.amt} prefix="+" /> · Expected proof: {selectedTask.proof}
+                  {selectedIsRate ? (
+                    <>Rate: +{formatTaskRate(selectedTask)}</>
+                  ) : (
+                    <>Reward: <CurrencyValue plk={selectedTask.amt} prefix="+" /></>
+                  )}{' '}
+                  · Expected proof: {selectedTask.proof}
                 </p>
               </div>
               <button
@@ -258,6 +287,51 @@ export function EarnView({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
+              {selectedIsRate && (
+                <div className="border border-line bg-obsidian/70 rounded-lg p-4 space-y-3">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                      <label htmlFor="claimQty" className="text-xs text-stone">
+                        Quantity completed ({selectedTask.rateUnit})
+                      </label>
+                      {selectedTask.maxQty && selectedTask.maxQty > 0 ? (
+                        <span className="text-[11px] font-mono tabular-nums text-stone-dim">
+                          Max {formatQty(selectedTask.maxQty)} {selectedTask.rateUnit}
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      id="claimQty"
+                      type="number"
+                      step="any"
+                      min="0.0001"
+                      max={
+                        selectedTask.maxQty && selectedTask.maxQty > 0
+                          ? selectedTask.maxQty
+                          : SCHEMA_LIMITS.TASK_QTY_MAX
+                      }
+                      required
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      placeholder="e.g. 3.5"
+                      className="w-full bg-panel border border-line-strong rounded-lg px-3.5 py-2.5 text-sm text-ivory font-mono tabular-nums"
+                    />
+                  </div>
+                  {rateCalc && rateCalc.valid ? (
+                    <div className="pt-2 border-t border-line flex items-baseline justify-between gap-3">
+                      <span className="text-xs font-mono tabular-nums text-stone break-words">
+                        {rateCalc.formulaText}
+                      </span>
+                      <span className="text-sm font-mono font-semibold tabular-nums text-gold-bright whitespace-nowrap shrink-0">
+                        <CurrencyValue plk={rateCalc.plk} prefix="+" />
+                      </span>
+                    </div>
+                  ) : rateCalc ? (
+                    <p className="text-xs text-terracotta leading-relaxed">{rateCalc.error}</p>
+                  ) : null}
+                </div>
+              )}
+
               <div>
                 <label htmlFor="claimDate" className="block text-xs text-stone mb-1.5">
                   Date completed
@@ -356,7 +430,12 @@ export function EarnView({
                 </button>
                 <button
                   type="submit"
-                  disabled={busy || photoLoading || isClaimedToday(selectedTask, date)}
+                  disabled={
+                    busy ||
+                    photoLoading ||
+                    isClaimedToday(selectedTask, date) ||
+                    (selectedIsRate && (!rateCalc || !rateCalc.valid))
+                  }
                   className="px-5 py-2.5 bg-gold text-obsidian text-sm font-semibold rounded-lg hover:bg-gold-bright transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {busy ? 'Submitting…' : 'Submit claim'}
